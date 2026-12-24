@@ -40,6 +40,20 @@ jobs:
           echo "$json" | powershell -NoProfile -Command "$cmd" | tee ps.txt
           grep -q "77%" bash.txt && grep -q "77%" ps.txt
 
+      # 실제 Claude Code로 찾기와 로그인 판별을 확인한다. (npm 설치본, 데스크톱 앱에 든 실행 파일)
+      - name: Claude Code 찾기 확인
+        run: |
+          cli="$PWD/target/release/ai-usage-cli.exe"
+          check() { "$cli" claude-limits 2>&1 | tee out.txt || true; grep -q "$1" out.txt; }
+          PATH=/usr/bin:/c/Windows/System32 check "찾지 못해"
+          npm install -g @anthropic-ai/claude-code
+          check "로그인해야"
+          exe=$(find "$(npm root -g)/@anthropic-ai/claude-code" -name claude.exe | head -1)
+          bundle="$LOCALAPPDATA/Packages/Claude_test/LocalCache/Roaming/Claude/claude-code/2.1.1"
+          mkdir -p "$bundle" && cp "$exe" "$bundle/"
+          npm uninstall -g @anthropic-ai/claude-code
+          PATH=/usr/bin:/c/Windows/System32 check "로그인해야"
+
       - name: 위젯 실행 확인
         shell: pwsh
         run: |

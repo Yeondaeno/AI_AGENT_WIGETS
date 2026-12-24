@@ -1,12 +1,13 @@
 //! 위젯 화면.
 
 use crate::{platform, worker::Snapshot, worker::Worker};
+use ai_usage::claude_limits::Problem;
 use ai_usage::config::Config;
 use ai_usage::model::{Limit, Source, Tokens};
 use ai_usage::sources::AgentReport;
 use ai_usage::{format, paths, statusline};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2,
+    self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, UiBuilder, Vec2,
     ViewportCommand,
 };
 use std::collections::HashSet;
@@ -129,40 +130,75 @@ impl App {
         });
     }
 
-    fn agent(&mut self, ui: &mut Ui, a: &AgentReport, claude_error: Option<&str>, now: i64) {
+    fn agent(&mut self, ui: &mut Ui, a: &AgentReport, snap: &Snapshot, now: i64) {
         let open = self.expanded.contains(&a.source);
-        let r = card(ui, |ui| {
-            ui.horizontal(|ui| {
-                dot(ui, accent(a.source));
-                ui.label(RichText::new(a.source.name()).size(13.5).strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    chevron(ui, open);
-                    if let Some(l) = a.limits.iter().max_by_key(|l| l.observed_at) {
-                        let age = format!("{} 기준", format::ago(now - l.observed_at));
-                        ui.label(RichText::new(age).size(10.5).color(MUTED));
-                    }
-                });
-            });
-            for l in &a.limits {
-                limit_row(ui, l, now);
-            }
-            if a.limits.is_empty() {
-                let (text, why) = no_limit_reason(a.source, claude_error);
-                ui.label(RichText::new(text).size(11.0).color(MUTED)).on_hover_text(why);
-            }
-            ui.add_space(2.0);
-            ui.columns(3, |c| {
-                stat(&mut c[0], "오늘", a.usage.today);
-                stat(&mut c[1], "최근 7일", a.usage.week);
-                stat(&mut c[2], "전체 누적", a.lifetime());
-            });
-            if open {
-                details(ui, a);
-            }
+        // 카드 전체를 누를 수 있지만, 안에 있는 버튼이 우선한다.
+        let clickable = UiBuilder::new().id_salt(a.source.id()).sense(Sense::click());
+        let r = ui.scope_builder(clickable, |ui| {
+            card(ui, |ui| self.agent_card(ui, a, snap, open, now));
         });
-        let r = ui.interact(r.rect, ui.scope_id().with(a.source.id()), Sense::click());
-        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.expanded.remove(&a.source) {
+        let r = r.response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.clicked() && !self.expanded.remove(&a.source) {
             self.expanded.insert(a.source);
+        }
+    }
+
+    fn agent_card(&self, ui: &mut Ui, a: &AgentReport, snap: &Snapshot, open: bool, now: i64) {
+        ui.horizontal(|ui| {
+            dot(ui, accent(a.source));
+            ui.label(RichText::new(a.source.name()).size(13.5).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                chevron(ui, open);
+                if let Some(l) = a.limits.iter().max_by_key(|l| l.observed_at) {
+                    let age = format!("{} 기준", format::ago(now - l.observed_at));
+                    ui.label(RichText::new(age).size(10.5).color(MUTED));
+                }
+            });
+        });
+        for l in &a.limits {
+            limit_row(ui, l, now);
+        }
+        if a.source == Source::ClaudeCode {
+            // 값이 최근 것이면 일시적인 실패는 알리지 않는다.
+            let fresh = a.limits.iter().any(|l| now - l.observed_at < 1800);
+            if !fresh {
+                self.claude_status(ui, snap);
+            }
+        } else if a.limits.is_empty() {
+            let (text, why) = no_limit_reason(a.source);
+            ui.label(RichText::new(text).size(11.0).color(MUTED)).on_hover_text(why);
+        }
+        ui.add_space(2.0);
+        ui.columns(3, |c| {
+            stat(&mut c[0], "오늘", a.usage.today);
+            stat(&mut c[1], "최근 7일", a.usage.week);
+            stat(&mut c[2], "전체 누적", a.lifetime());
+        });
+        if open {
+            details(ui, a);
+        }
+    }
+
+    /// Claude의 남은 사용량이 없는 이유와 해결 버튼
+    fn claude_status(&self, ui: &mut Ui, snap: &Snapshot) {
+        let small = |t: String, c: Color32| RichText::new(t).size(11.0).color(c);
+        if snap.logging_in {
+            ui.label(small("열린 창과 브라우저에서 로그인을 마쳐 주세요.".into(), AMBER));
+            return;
+        }
+        let Some(p) = &snap.claude_problem else {
+            ui.label(small("남은 사용량을 확인하는 중입니다.".into(), MUTED));
+            return;
+        };
+        ui.label(small(p.to_string(), AMBER));
+        match p {
+            Problem::NotLoggedIn if ui.button("Claude Code 로그인").clicked() => {
+                self.worker.login(ui.ctx().clone());
+            }
+            Problem::NotInstalled | Problem::TooOld if ui.button("설치 안내 열기").clicked() => {
+                ui.ctx().open_url(egui::OpenUrl::new_tab("https://code.claude.com/docs/ko/setup"));
+            }
+            _ => {}
         }
     }
 }
@@ -206,7 +242,7 @@ impl eframe::App for App {
                     }
                     Some(list) => {
                         for a in list {
-                            self.agent(ui, a, snap.claude_error.as_deref(), now);
+                            self.agent(ui, a, &snap, now);
                         }
                         if list.len() > 1 {
                             footer(ui, list);
@@ -238,26 +274,22 @@ fn accent(s: Source) -> Color32 {
     }
 }
 
-fn no_limit_reason(s: Source, claude_error: Option<&str>) -> (&'static str, String) {
+fn no_limit_reason(s: Source) -> (&'static str, &'static str) {
     match s {
-        Source::ClaudeCode => (
-            "남은 사용량 확인 안 됨 (이유 보기)",
-            claude_error.unwrap_or("Claude Code에 확인하는 중입니다").to_string(),
-        ),
-        Source::Cowork => (
+        Source::ClaudeCode | Source::Cowork => (
             "한도는 Claude Code와 함께 씁니다",
-            "Claude 구독 한도는 Code와 Cowork가 나눠 씁니다. 위쪽 Claude Code의 남은 사용량을 보세요.".into(),
+            "Claude 구독 한도는 Code와 Cowork가 나눠 씁니다. 위쪽 Claude Code의 남은 사용량을 보세요.",
         ),
         Source::Codex => {
-            ("남은 사용량 기록 없음", "ChatGPT 구독으로 로그인해 Codex를 한 번 사용하면 표시됩니다.".into())
+            ("남은 사용량 기록 없음", "ChatGPT 구독으로 로그인해 Codex를 한 번 사용하면 표시됩니다.")
         }
         Source::Gemini => (
             "남은 사용량은 제공되지 않음",
-            "Gemini CLI는 남은 한도를 PC에 기록하지 않습니다. CLI에서 /stats로 확인하세요.".into(),
+            "Gemini CLI는 남은 한도를 PC에 기록하지 않습니다. CLI에서 /stats로 확인하세요.",
         ),
         Source::OpenCode => (
             "남은 사용량은 제공되지 않음",
-            "OpenCode는 연결한 AI 서비스마다 한도가 달라 따로 기록하지 않습니다.".into(),
+            "OpenCode는 연결한 AI 서비스마다 한도가 달라 따로 기록하지 않습니다.",
         ),
     }
 }

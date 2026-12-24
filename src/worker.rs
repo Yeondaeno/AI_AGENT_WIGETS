@@ -1,6 +1,6 @@
 //! 화면이 멈추지 않도록 로그 스캔과 Claude 조회를 별도 스레드에서 처리한다.
 
-use ai_usage::claude_limits::{self, NeedsUpdate};
+use ai_usage::claude_limits::{self, Problem};
 use ai_usage::config::Config;
 use ai_usage::sources::{self, AgentReport};
 use ai_usage::{paths, store::Store};
@@ -16,7 +16,9 @@ pub struct Snapshot {
     pub scanning: bool,
     pub errors: Vec<String>,
     /// Claude 남은 사용량을 가져오지 못한 이유
-    pub claude_error: Option<String>,
+    pub claude_problem: Option<Problem>,
+    /// 로그인 창이 열려 있는 동안 true
+    pub logging_in: bool,
 }
 
 pub struct Worker {
@@ -48,6 +50,26 @@ impl Worker {
     pub fn refresh(&self) {
         let _ = self.scan.send(());
         let _ = self.claude.send(());
+    }
+}
+
+impl Worker {
+    /// 로그인 절차를 별도 스레드에서 진행하고, 끝나면 남은 사용량을 다시 확인한다.
+    pub fn login(&self, ctx: egui::Context) {
+        if std::mem::replace(&mut self.shared.lock().unwrap().logging_in, true) {
+            return;
+        }
+        let (shared, claude) = (self.shared.clone(), self.claude.clone());
+        std::thread::spawn(move || {
+            let result = claude_limits::login();
+            {
+                let mut s = shared.lock().unwrap();
+                s.logging_in = false;
+                s.claude_problem = result.err().or(s.claude_problem.take());
+            }
+            let _ = claude.send(());
+            ctx.request_repaint();
+        });
     }
 }
 
@@ -106,14 +128,15 @@ fn claude_loop(cfg: Config, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>, scan
     let base = Duration::from_secs(cfg.claude_query_minutes.max(1) * 60);
     let mut delay = base;
     loop {
-        let result = open_store().and_then(|s| claude_limits::refresh(&s));
-        let stop = result.as_ref().is_err_and(|e| e.is::<NeedsUpdate>());
+        let result =
+            open_store().map_err(|e| Problem::Failed(e.to_string())).and_then(|s| claude_limits::refresh(&s));
+        let stop = result == Err(Problem::TooOld);
         // 계속 실패하면 간격을 두 배씩, 최대 1시간까지 늘린다.
         delay = match result {
             Ok(()) => base,
             Err(_) => (delay * 2).min(Duration::from_secs(3600)).max(base),
         };
-        shared.lock().unwrap().claude_error = result.err().map(|e| format!("{e:#}"));
+        shared.lock().unwrap().claude_problem = result.err();
         let _ = scan.send(());
         if stop || !wait(&rx, delay) {
             return;
