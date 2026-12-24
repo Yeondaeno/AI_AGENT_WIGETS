@@ -41,7 +41,7 @@ function Check($what, [scriptblock]$ok) {
 function ClickButton($n) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $s = [W]::GetDpiForWindow($h) / 96
-  $x = [int]($r.R - (22 + 26 * ($n - 1)) * $s); $y = [int]($r.T + 21 * $s)
+  $x = [int]($r.R - (28 + 26 * ($n - 1)) * $s); $y = [int]($r.T + 26 * $s)
   [W]::SetCursorPos($x - 3, $y) | Out-Null; Start-Sleep -Milliseconds 150
   [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
   [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
@@ -58,10 +58,10 @@ Shot "1-list"
 
 foreach ($i in 1..2) {
   ClickButton 4; Check "도넛 보기로 바뀐다 ($i)" { Compact }
-  if ($i -eq 1) { Shot "2-donut" }
+  if ($i -eq 1) { Start-Sleep 2; Shot "2-donut" }
   ClickButton 3; Check "자세히 보기로 돌아온다 ($i)" { -not (Compact) }
 }
-ClickButton 3; Shot "3-settings"; ClickButton 3
+ClickButton 3; Start-Sleep 1; Shot "3-settings"; ClickButton 3
 
 ClickButton 1; Check "닫으면 창이 숨는다" { -not (Shown) }
 Start-Sleep 2

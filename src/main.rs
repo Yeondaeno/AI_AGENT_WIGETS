@@ -1,7 +1,9 @@
 //! 바탕화면 위젯.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod glass;
 mod icons;
+mod motion;
 mod platform;
 mod tray;
 mod ui;
@@ -26,6 +28,7 @@ fn main() -> anyhow::Result<()> {
         .with_app_id("ai-usage-widget")
         .with_inner_size([ui::width(&cfg), 220.0])
         .with_decorations(false)
+        .with_transparent(true)
         .with_resizable(false)
         .with_icon(platform::icon());
     if cfg.always_on_top {
@@ -33,6 +36,7 @@ fn main() -> anyhow::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport,
+        wgpu_options: platform::graphics(),
         persistence_path: Some(dir.join("window.ron")), // 창 위치 기억
         ..Default::default()
     };

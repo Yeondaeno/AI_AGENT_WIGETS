@@ -1,6 +1,8 @@
 //! 위젯 화면.
 
+use crate::glass::{self, Look, Scene};
 use crate::icons::{self, Icon};
+use crate::motion::{self, GENTLE, LIQUID, SMOOTH, spring};
 use crate::tray::{Action, Tray};
 use crate::{platform, worker::Snapshot, worker::Worker};
 use ai_usage::claude_limits::Problem;
@@ -9,24 +11,27 @@ use ai_usage::model::{Limit, Source, Tokens};
 use ai_usage::sources::AgentReport;
 use ai_usage::{format, paths, statusline};
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, UiBuilder, Vec2,
-    ViewportCommand,
+    self, Align, Color32, CornerRadius, Frame, Id, Layout, Margin, Rect, Response, RichText, Sense, Shape,
+    Stroke, Ui, UiBuilder, Vec2, ViewportCommand, emath::TSTransform, pos2, vec2,
 };
 use std::collections::HashSet;
 use std::time::Duration;
 
-const WIDTH: f32 = 320.0;
-const COMPACT_WIDTH: f32 = 196.0;
+const WIDTH: f32 = 328.0;
+const COMPACT_WIDTH: f32 = 204.0;
 const MAX_HEIGHT: f32 = 760.0;
+const MARGIN: f32 = 12.0;
+const BODY_RADIUS: f32 = 24.0;
+/// 위쪽 버튼 하나의 크기
+const BUTTON: Vec2 = Vec2::new(26.0, 24.0);
 
-const BG: Color32 = Color32::from_rgb(27, 29, 35);
-const CARD: Color32 = Color32::from_rgb(38, 41, 49);
-const TRACK: Color32 = Color32::from_rgb(58, 62, 72);
-const TEXT: Color32 = Color32::from_rgb(236, 238, 242);
-const MUTED: Color32 = Color32::from_rgb(160, 166, 178);
-const GREEN: Color32 = Color32::from_rgb(74, 201, 126);
-const AMBER: Color32 = Color32::from_rgb(240, 180, 65);
-const RED: Color32 = Color32::from_rgb(240, 98, 92);
+const LINE: Color32 = Color32::from_rgba_premultiplied(30, 34, 40, 30);
+const TEXT: Color32 = Color32::from_rgb(244, 247, 252);
+const MUTED: Color32 = Color32::from_rgb(184, 197, 219);
+const GREEN: Color32 = Color32::from_rgb(66, 222, 158);
+const AMBER: Color32 = Color32::from_rgb(255, 190, 84);
+const RED: Color32 = Color32::from_rgb(255, 106, 110);
+const BLUE: Color32 = Color32::from_rgb(64, 156, 255);
 
 pub fn width(cfg: &Config) -> f32 {
     if cfg.compact { COMPACT_WIDTH } else { WIDTH }
@@ -41,26 +46,37 @@ pub struct App {
     claude_connected: bool,
     /// 설정 변경 결과나 오류 안내
     notice: Option<String>,
+    /// 마지막으로 요청한 창 크기
     size: Vec2,
     /// 트레이 아이콘을 만들지 못하면 None. 이때는 닫기 버튼이 프로그램을 끝낸다.
     tray: Option<Tray>,
     quitting: bool,
+    logo: egui::TextureHandle,
+    /// 화면을 새로 펼칠 때마다 늘어난다. 등장 애니메이션이 다시 시작된다.
+    scene_no: u32,
+    /// 보기를 바꾸는 중이면 사라진 정도(0~1)
+    leaving: Option<f32>,
+    /// 유리 뒤의 빛이 흘러간 정도
+    phase: f32,
+    refreshes: u32,
+    scrolled: bool,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, cfg: Config, warning: Option<String>) -> App {
         let ctx = &cc.egui_ctx;
         let has_font = platform::install_korean_font(ctx);
-        platform::round_corners(cc);
+        platform::plain_frame(cc);
+        if let Some(state) = &cc.wgpu_render_state {
+            glass::init(state);
+        }
         ctx.set_theme(egui::Theme::Dark);
-        ctx.global_style_mut(|s| {
-            s.visuals.override_text_color = Some(TEXT);
-            s.visuals.widgets.inactive.bg_fill = TRACK;
-            s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, MUTED); // 체크박스 테두리
-            s.visuals.widgets.inactive.fg_stroke = Stroke::new(2.0, GREEN);
-            s.interaction.selectable_labels = false; // 글자 위를 잡고도 창을 옮길 수 있게
-            s.spacing.item_spacing = Vec2::new(6.0, 4.0);
-        });
+        ctx.global_style_mut(style);
+        let icon = platform::icon();
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+        let mipmap =
+            egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..Default::default() };
         let font_notice = (!has_font).then(|| "Korean font not found: install Noto Sans CJK".to_string());
         App {
             worker: Worker::start(&cfg, ctx.clone()),
@@ -73,6 +89,12 @@ impl App {
             claude_connected: statusline::is_connected(),
             notice: warning.or(font_notice),
             size: Vec2::ZERO,
+            logo: ctx.load_texture("logo", image, mipmap),
+            scene_no: 0,
+            leaving: None,
+            phase: 2.0,
+            refreshes: 0,
+            scrolled: false,
         }
     }
 
@@ -82,52 +104,138 @@ impl App {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui, snap: &Snapshot) {
-        ui.horizontal(|ui| {
-            if !self.cfg.compact {
-                ui.label(RichText::new("AI 사용량").size(15.0).strong());
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let close_hint =
-                    if self.tray.is_some() { "닫기 (트레이에 남아 있음)" } else { "닫기" };
-                if icon_button(ui, Icon::Close, close_hint, false) {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-                }
-                if icon_button(ui, Icon::Minimize, "최소화", false) {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
-                }
-                if !self.cfg.compact && icon_button(ui, Icon::Settings, "설정", self.show_settings) {
-                    self.show_settings = !self.show_settings;
-                }
-                let (icon, hint) = match self.cfg.compact {
-                    true => (Icon::List, "자세히 보기"),
-                    false => (Icon::Donut, "도넛으로 작게 보기"),
-                };
-                if icon_button(ui, icon, hint, false) {
-                    self.set_compact(!self.cfg.compact);
-                }
-                if icon_button(ui, Icon::Pin, "항상 위에 표시", self.cfg.always_on_top) {
-                    self.cfg.always_on_top = !self.cfg.always_on_top;
-                    let level = match self.cfg.always_on_top {
-                        true => egui::WindowLevel::AlwaysOnTop,
-                        false => egui::WindowLevel::Normal,
-                    };
-                    ui.ctx().send_viewport_cmd(ViewportCommand::WindowLevel(level));
-                    self.save_config();
-                }
-                if snap.scanning {
-                    ui.add_sized([24.0, 22.0], egui::Spinner::new().size(13.0).color(MUTED));
-                } else if icon_button(ui, Icon::Refresh, "지금 새로고침", false) {
-                    self.worker.refresh();
-                }
-            });
+    fn header(&mut self, ui: &mut Ui, g: &mut Scene) {
+        let compact = self.cfg.compact;
+        let close = if self.tray.is_some() { "닫기 (트레이에 남아 있음)" } else { "닫기" };
+        // 오른쪽부터 차례로
+        let mut buttons = vec![(Icon::Close, close, false), (Icon::Minimize, "최소화", false)];
+        if !compact {
+            buttons.push((Icon::Settings, "설정", self.show_settings));
+        }
+        buttons.push(match compact {
+            true => (Icon::List, "자세히 보기", false),
+            false => (Icon::Donut, "도넛으로 작게 보기", false),
         });
+        buttons.push((Icon::Pin, "항상 위에 표시", self.cfg.always_on_top));
+        buttons.push((Icon::Refresh, "지금 새로고침", false));
+
+        let size = vec2(ui.available_width(), BUTTON.y + 4.0);
+        let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+        let capsule_size = vec2(BUTTON.x * buttons.len() as f32 + 6.0, row.height());
+        let capsule = Rect::from_min_size(pos2(row.right() - capsule_size.x, row.top()), capsule_size);
+        g.pill(capsule, Color32::WHITE, 0.07, 1.0);
+
+        let logo = Rect::from_min_size(pos2(row.left() + 2.0, row.center().y - 10.0), Vec2::splat(20.0));
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(self.logo.id(), logo, uv, Color32::WHITE);
+        if !compact {
+            let font = egui::FontId::proportional(15.0);
+            let at = pos2(logo.right() + 7.0, row.center().y);
+            ui.painter().text(at, egui::Align2::LEFT_CENTER, "AI 사용량", font, TEXT);
+        }
+
+        let rects: Vec<Rect> = (0..buttons.len())
+            .map(|i| {
+                let right = capsule.right() - 3.0 - BUTTON.x * i as f32;
+                Rect::from_min_size(pos2(right - BUTTON.x, capsule.top() + 2.0), BUTTON)
+            })
+            .collect();
+        let responses: Vec<Response> = buttons
+            .iter()
+            .zip(&rects)
+            .map(|(b, r)| ui.interact(*r, ui.scope_id().with(b.1), Sense::click()).on_hover_text(b.1))
+            .collect();
+        self.highlight(ui, g, &rects, &responses);
+
+        let mut clicked = None;
+        for (i, r) in responses.iter().enumerate() {
+            let (icon, _, active) = buttons[i];
+            let press = if r.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+            let press = spring(ui.ctx(), r.id.with("press"), 0.0, press, LIQUID);
+            let size = 12.0 * (1.0 - 0.22 * press);
+            let color = match active {
+                true => GREEN,
+                false if r.hovered() => TEXT,
+                false => MUTED,
+            };
+            if matches!(icon, Icon::Refresh) {
+                let turn = spring(ui.ctx(), r.id.with("turn"), 0.0, self.refreshes as f32, GENTLE);
+                icons::refresh(ui.painter(), rects[i].center(), size, turn.fract(), color);
+            } else {
+                icons::paint(ui.painter(), rects[i].center(), size, icon, color);
+            }
+            if r.clicked() {
+                clicked = Some(icon);
+            }
+        }
+        if let Some(icon) = clicked {
+            self.press(ui.ctx(), icon);
+        }
     }
 
-    fn set_compact(&mut self, on: bool) {
-        self.cfg.compact = on;
+    /// 마우스를 따라 버튼 사이를 물방울처럼 옮겨 다니는 하이라이트
+    fn highlight(&self, ui: &Ui, g: &mut Scene, rects: &[Rect], responses: &[Response]) {
+        let ctx = ui.ctx();
+        let id = ui.scope_id().with("highlight");
+        let hovered = responses.iter().position(|r| r.hovered());
+        let show = spring(ctx, id.with("show"), 0.0, if hovered.is_some() { 1.0 } else { 0.0 }, SMOOTH);
+        // 사라지는 동안에는 마지막 자리에 머문다.
+        let last: f32 = ctx.data(|d| d.get_temp(id)).unwrap_or(rects[0].center().x);
+        let target = hovered.map_or(last, |i| rects[i].center().x);
+        ctx.data_mut(|d| d.insert_temp(id, target));
+        if show <= 0.01 {
+            // 다음에 나타날 때 먼 곳에서 날아오지 않게 한다.
+            ctx.data_mut(|d| d.remove_temp::<f32>(id));
+            motion::reset(ctx, id.with("x"));
+            return;
+        }
+        let x = spring(ctx, id.with("x"), target, target, LIQUID);
+        let stretch = ((target - x).abs() * 0.45).min(16.0);
+        let size = vec2(BUTTON.x + stretch, BUTTON.y - stretch * 0.25);
+        g.pill(Rect::from_center_size(pos2(x, rects[0].center().y), size), Color32::WHITE, 0.17, show);
+    }
+
+    fn press(&mut self, ctx: &egui::Context, icon: Icon) {
+        match icon {
+            Icon::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Icon::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Icon::Settings => self.show_settings = !self.show_settings,
+            Icon::Donut | Icon::List => self.switch_view(),
+            Icon::Pin => {
+                self.cfg.always_on_top = !self.cfg.always_on_top;
+                let level = match self.cfg.always_on_top {
+                    true => egui::WindowLevel::AlwaysOnTop,
+                    false => egui::WindowLevel::Normal,
+                };
+                ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+                self.save_config();
+            }
+            Icon::Refresh => {
+                self.refreshes += 1;
+                self.worker.refresh();
+            }
+            _ => {}
+        }
+    }
+
+    /// 지금 화면을 흐리게 지운 뒤 다른 보기로 바꾼다.
+    fn switch_view(&mut self) {
+        self.leaving.get_or_insert(0.0);
+    }
+
+    /// 화면이 사라지는 중이면 진행시키고, 내용의 불투명도를 돌려준다.
+    fn fade(&mut self, ctx: &egui::Context) -> f32 {
+        let Some(t) = &mut self.leaving else { return 1.0 };
+        *t += ctx.input(|i| i.stable_dt).min(1.0 / 30.0) / 0.13;
+        ctx.request_repaint();
+        if *t < 1.0 && motion::enabled(ctx) {
+            return 1.0 - *t;
+        }
+        self.leaving = None;
+        self.scene_no += 1;
+        self.cfg.compact = !self.cfg.compact;
         self.save_config();
+        1.0
     }
 
     fn is_logged_out(a: &AgentReport, snap: &Snapshot) -> bool {
@@ -139,81 +247,82 @@ impl App {
     }
 
     /// 표시할 AI 고르기
-    fn agent_settings(&mut self, ui: &mut Ui, snap: &Snapshot) {
+    fn agent_settings(&mut self, ui: &mut Ui, g: &mut Scene, snap: &Snapshot) {
         ui.label(RichText::new("표시할 AI").size(11.0).color(MUTED))
             .on_hover_text("숨긴 동안에도 토큰은 계속 기록되므로 다시 켜면 그대로 이어집니다.");
         for a in snap.agents.iter().flatten() {
-            ui.horizontal(|ui| {
-                let mut on = !self.cfg.is_hidden(a.source);
-                let changed = ui.checkbox(&mut on, "").changed();
-                icons::agent(ui, a.source, 16.0);
-                ui.label(a.source.name());
-                if Self::is_logged_out(a, snap) {
-                    ui.label(RichText::new("로그인 안 됨").size(10.5).color(MUTED));
+            let mut on = !self.cfg.is_hidden(a.source);
+            let note = if Self::is_logged_out(a, snap) { "로그인 안 됨" } else { "" };
+            if toggle(ui, g, &mut on, Some(a.source), a.source.name(), note).changed() {
+                self.cfg.set_hidden(a.source, !on);
+                self.save_config();
+                if a.source == Source::ClaudeCode {
+                    self.worker.pause_claude(!on);
                 }
-                if changed {
-                    self.cfg.set_hidden(a.source, !on);
-                    self.save_config();
-                    if a.source == Source::ClaudeCode {
-                        self.worker.pause_claude(!on);
-                    }
-                }
-            });
+            }
         }
         let hint = "로그인하지 않은 것이 확실한 AI만 숨깁니다. 로그인하면 자동으로 다시 나타납니다.";
-        if ui.checkbox(&mut self.cfg.hide_logged_out, "로그인 안 된 AI 숨기기").on_hover_text(hint).changed()
-        {
+        let r = toggle(ui, g, &mut self.cfg.hide_logged_out, None, "로그인 안 된 AI 숨기기", "");
+        if r.on_hover_text(hint).changed() {
             self.save_config();
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui, snap: &Snapshot) {
-        card(ui, |ui| {
-            self.agent_settings(ui, snap);
-            line(ui);
-            let mut on = self.autostart;
-            if ui.checkbox(&mut on, "컴퓨터를 켜면 자동 실행").changed() {
-                match platform::set_autostart(on) {
-                    Ok(()) => self.autostart = on,
-                    Err(e) => self.notice = Some(format!("자동 실행 설정 실패: {e}")),
+    fn settings(&mut self, ui: &mut Ui, g: &mut Scene, snap: &Snapshot) {
+        self.agent_settings(ui, g, snap);
+        line(ui);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("유리 투명도").size(12.5));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if slider(ui, g, &mut self.cfg.transparency, 0.45) {
+                    self.save_config();
                 }
-            }
-            let mut on = self.claude_connected;
-            let hint = "Claude Code 설정 파일(~/.claude/settings.json)에 상태줄을 등록합니다.\n\
-                        터미널에서 Claude Code를 쓰는 동안 남은 사용량이 바로 갱신됩니다.\n\
-                        기존 설정은 settings.json.ai-usage-backup으로 백업합니다.";
-            if ui.checkbox(&mut on, "Claude Code 상태줄 연동").on_hover_text(hint).changed() {
-                let r = if on { statusline::connect() } else { statusline::disconnect() };
-                self.notice = Some(match r {
-                    Ok(()) => {
-                        self.claude_connected = on;
-                        "적용했습니다. Claude Code를 다시 시작하세요.".into()
-                    }
-                    Err(e) => format!("{e:#}"),
-                });
-            }
-            let hint = format!("기록과 설정이 저장된 위치:\n{}", paths::data_dir().display());
-            ui.label(RichText::new("데이터 폴더 위치").size(11.0).color(MUTED)).on_hover_text(hint);
+            });
         });
+        let mut on = self.autostart;
+        if toggle(ui, g, &mut on, None, "컴퓨터를 켜면 자동 실행", "").changed() {
+            match platform::set_autostart(on) {
+                Ok(()) => self.autostart = on,
+                Err(e) => self.notice = Some(format!("자동 실행 설정 실패: {e}")),
+            }
+        }
+        let mut on = self.claude_connected;
+        let hint = "Claude Code 설정 파일(~/.claude/settings.json)에 상태줄을 등록합니다.\n\
+                    터미널에서 Claude Code를 쓰는 동안 남은 사용량이 바로 갱신됩니다.\n\
+                    기존 설정은 settings.json.ai-usage-backup으로 백업합니다.";
+        if toggle(ui, g, &mut on, None, "Claude Code 상태줄 연동", "").on_hover_text(hint).changed() {
+            let r = if on { statusline::connect() } else { statusline::disconnect() };
+            self.notice = Some(match r {
+                Ok(()) => {
+                    self.claude_connected = on;
+                    "적용했습니다. Claude Code를 다시 시작하세요.".into()
+                }
+                Err(e) => format!("{e:#}"),
+            });
+        }
+        let hint = format!("기록과 설정이 저장된 위치:\n{}", paths::data_dir().display());
+        ui.label(RichText::new("데이터 폴더 위치").size(11.0).color(MUTED)).on_hover_text(hint);
     }
 
-    fn agent(&mut self, ui: &mut Ui, a: &AgentReport, snap: &Snapshot, now: i64) {
+    fn agent(&mut self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, now: i64) {
         let open = self.expanded.contains(&a.source);
-        // 카드 전체를 누를 수 있지만, 안에 있는 버튼이 우선한다.
-        let clickable = UiBuilder::new().id_salt(a.source.id()).sense(Sense::click());
-        let r = ui.scope_builder(clickable, |ui| {
-            card(ui, |ui| self.agent_card(ui, a, snap, open, now));
+        let r = card(ui, g, a.source.id(), icons::accent(a.source), true, |ui, g| {
+            self.agent_card(ui, g, a, snap, open, now)
         });
-        let r = r.response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if r.clicked() && !self.expanded.remove(&a.source) {
             self.expanded.insert(a.source);
         }
     }
 
-    fn agent_card(&self, ui: &mut Ui, a: &AgentReport, snap: &Snapshot, open: bool, now: i64) {
+    fn agent_card(&self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, open: bool, now: i64) {
         ui.horizontal(|ui| {
-            icons::agent(ui, a.source, 18.0);
-            ui.label(RichText::new(a.source.name()).size(13.5).strong());
+            icons::agent(ui, a.source, 20.0);
+            let name = ui.label(RichText::new(a.source.name()).size(13.5).strong());
+            if a.source == Source::Codex {
+                name.on_hover_text(
+                    "이 PC의 Codex(CLI, 앱, IDE) 기록을 읽습니다.\nChatGPT 웹이나 앱에서 나눈 대화의 토큰은 PC에 기록이 없어 빠집니다.",
+                );
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 chevron(ui, open);
                 if let Some(l) = a.limits.iter().max_by_key(|l| l.observed_at) {
@@ -223,7 +332,7 @@ impl App {
             });
         });
         for l in &a.limits {
-            limit_row(ui, l, now);
+            limit_row(ui, g, self.fill_id(a.source, l), l, now);
         }
         if a.source == Source::ClaudeCode {
             if !has_fresh_limits(a, now) {
@@ -233,54 +342,53 @@ impl App {
             let (text, why) = no_limit_reason(a.source);
             ui.label(RichText::new(text).size(11.0).color(MUTED)).on_hover_text(why);
         }
-        ui.add_space(2.0);
+        ui.add_space(3.0);
         ui.columns(3, |c| {
             stat(&mut c[0], Icon::Sun, "오늘", a.usage.today);
             stat(&mut c[1], Icon::Calendar, "최근 7일", a.usage.week);
             stat(&mut c[2], Icon::Bars, "전체 누적", a.lifetime());
         });
-        if open {
-            details(ui, a);
-        }
+        reveal(ui, g, "details", open, |ui, _| details(ui, a));
+    }
+
+    /// 그래프가 차오르는 애니메이션의 이름. 보기를 바꾸면 처음부터 다시 차오른다.
+    fn fill_id(&self, s: Source, l: &Limit) -> Id {
+        Id::unique(("fill", self.scene_no, s.id(), &l.id))
     }
 
     /// 작게 보기의 카드. 누르면 자세히 보기로 바뀐다.
-    fn agent_compact(&mut self, ui: &mut Ui, a: &AgentReport, snap: &Snapshot, now: i64) {
-        let clickable = UiBuilder::new().id_salt(a.source.id()).sense(Sense::click());
-        let r = ui.scope_builder(clickable, |ui| {
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    icons::agent(ui, a.source, 16.0);
-                    ui.label(RichText::new(a.source.name()).size(11.5).strong());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        ui.label(
-                            RichText::new(format::tokens(a.usage.today.total())).size(10.5).color(MUTED),
-                        )
-                        .on_hover_text("오늘 쓴 토큰");
-                        icons::small(ui, Icon::Sun, MUTED);
-                    });
+    fn agent_compact(&mut self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, now: i64) {
+        let r = card(ui, g, a.source.id(), icons::accent(a.source), true, |ui, g| {
+            ui.horizontal(|ui| {
+                icons::agent(ui, a.source, 17.0);
+                ui.label(RichText::new(a.source.name()).size(11.5).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let today = format::tokens(a.usage.today.total());
+                    ui.label(RichText::new(today).size(10.5).color(MUTED)).on_hover_text("오늘 쓴 토큰");
+                    icons::small(ui, Icon::Sun, MUTED);
                 });
-                for row in a.limits.chunks(3) {
-                    ui.columns(3, |c| {
-                        for (ui, l) in c.iter_mut().zip(row) {
-                            limit_donut(ui, l, now);
-                        }
-                    });
-                }
-                if a.source == Source::ClaudeCode && !has_fresh_limits(a, now) {
-                    let text = match &snap.claude_problem {
-                        _ if snap.logging_in => "로그인 중",
-                        Some(Problem::NotLoggedIn) => "로그인 필요 (누르기)",
-                        Some(_) => "확인 필요 (누르기)",
-                        None => "확인하는 중",
-                    };
-                    ui.label(RichText::new(text).size(10.5).color(AMBER));
-                }
-            })
+            });
+            for row in a.limits.chunks(3) {
+                ui.add_space(2.0);
+                ui.columns(3, |c| {
+                    for (ui, l) in c.iter_mut().zip(row) {
+                        limit_donut(ui, g, self.fill_id(a.source, l), l, now);
+                    }
+                });
+            }
+            if a.source == Source::ClaudeCode && !has_fresh_limits(a, now) {
+                let text = match &snap.claude_problem {
+                    _ if snap.logging_in => "로그인 중",
+                    Some(Problem::NotLoggedIn) => "로그인 필요 (누르기)",
+                    Some(_) => "확인 필요 (누르기)",
+                    None => "확인하는 중",
+                };
+                ui.label(RichText::new(text).size(10.5).color(AMBER));
+            }
         });
-        if r.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.set_compact(false);
+        if r.clicked() {
+            self.switch_view();
         }
     }
 
@@ -339,6 +447,7 @@ impl eframe::App for App {
         while let Some(action) = self.tray.as_ref().and_then(Tray::next_action) {
             match action {
                 Action::Show => {
+                    self.scene_no += 1;
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -357,12 +466,16 @@ impl eframe::App for App {
         }
     }
 
+    /// 유리 바깥은 완전히 투명하게 둔다.
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        let now = chrono::Local::now().timestamp();
-        let snap = self.worker.snapshot();
         let ctx = ui.ctx().clone();
-        // 남은 시간 표시를 위해 가끔만 다시 그린다. 평소 CPU를 거의 쓰지 않는다.
+        // 남은 시간 표시를 위해 가끔만 다시 그린다. 움직이는 것이 없으면 CPU를 거의 쓰지 않는다.
         ctx.request_repaint_after(Duration::from_secs(20));
+        let fade = self.fade(&ctx);
 
         // 빈 곳을 끌면 창이 움직인다. 버튼과 카드가 위에 놓이도록 가장 먼저 등록한다.
         let bg = ui.interact(ui.max_rect(), ui.scope_id().with("drag"), Sense::drag());
@@ -370,60 +483,298 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
 
-        let background = Frame::new().fill(BG).inner_margin(Margin::same(10));
-        egui::CentralPanel::default().frame(background).show(ui, |ui| {
-            // 보기를 바꾼 직후에는 창 크기가 아직 예전 값이므로 너비를 직접 정한다.
-            ui.set_width(width(&self.cfg) - 20.0);
-            self.header(ui, &snap);
-            ui.add_space(2.0);
-            let out = egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.show_settings && !self.cfg.compact {
-                    self.settings(ui, &snap);
-                }
-                if let Some(n) = self.notice.clone() {
-                    let r = card(ui, |ui| ui.label(RichText::new(n).size(11.5).color(AMBER)));
-                    let r = ui.interact(r.rect, ui.scope_id().with("notice"), Sense::click());
-                    if r.on_hover_text("누르면 사라집니다").clicked() {
-                        self.notice = None;
-                    }
-                }
-                match &snap.agents {
-                    None if snap.scanning => {
-                        ui.label(RichText::new("지난 기록을 읽는 중입니다. 처음에는 조금 걸릴 수 있습니다.").color(MUTED));
-                    }
-                    None => {}
-                    Some(list) if list.is_empty() => {
-                        ui.label(RichText::new("이 PC에서 Claude Code, Codex, Gemini CLI, OpenCode의 기록을 찾지 못했습니다.").color(MUTED));
-                    }
-                    Some(list) => {
-                        let shown: Vec<_> = list.iter().filter(|a| self.is_visible(a, &snap)).collect();
-                        if shown.is_empty() {
-                            ui.label(RichText::new("모든 AI를 숨겼습니다. 설정에서 표시할 AI를 고르세요.").color(MUTED));
-                        }
-                        for a in &shown {
-                            match self.cfg.compact {
-                                true => self.agent_compact(ui, a, &snap, now),
-                                false => self.agent(ui, a, &snap, now),
-                            }
-                        }
-                        if shown.len() > 1 && !self.cfg.compact {
-                            footer(ui, &shown);
-                        }
-                    }
-                }
-                if !snap.errors.is_empty() {
-                    ui.label(RichText::new(format!("읽지 못한 항목 {}개", snap.errors.len())).size(11.0).color(AMBER))
-                        .on_hover_text(snap.errors.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
-                }
+        let mut g = Scene::default();
+        g.alpha = fade;
+        let glass = ui.painter().add(Shape::Noop); // 유리는 맨 아래에 그리지만 모양은 마지막에 정해진다
+        // 창 크기가 바뀌는 중에도 배치가 흔들리지 않도록 창과 상관없는 크기로 배치한다.
+        let area = Rect::from_min_size(
+            pos2(MARGIN, MARGIN),
+            vec2(width(&self.cfg) - 2.0 * MARGIN, MAX_HEIGHT - 2.0 * MARGIN),
+        );
+        let natural = ui
+            .scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                ui.multiply_opacity(fade);
+                self.content(ui, &mut g)
+            })
+            .inner;
+
+        // 내용이 늘어날 때는 창을 먼저 키우고, 줄어들 때는 유리가 다 줄어든 뒤 창을 줄인다.
+        let target = (natural + g.growing).ceil().min(MAX_HEIGHT);
+        let id = Id::unique(("body", self.scene_no));
+        let height = spring(&ctx, id, natural, natural, SMOOTH).max(natural).min(MAX_HEIGHT);
+        let settled = (height - target).abs() < 1.0;
+        let want = vec2(width(&self.cfg), target);
+        if want.x != self.size.x || want.y > self.size.y + 1.0 || (settled && want.y < self.size.y - 1.0) {
+            self.resize(&ctx, frame, want);
+        }
+        let body = vec2(want.x, if settled { self.size.y } else { height });
+        ui.painter().set(glass, self.glass(ui, g, body));
+    }
+}
+
+impl App {
+    /// 버튼과 카드를 배치하고 필요한 창 높이를 돌려준다.
+    fn content(&mut self, ui: &mut Ui, g: &mut Scene) -> f32 {
+        let now = chrono::Local::now().timestamp();
+        let snap = self.worker.snapshot();
+        self.header(ui, g);
+        ui.add_space(4.0);
+        let top = ui.cursor().top();
+        // 넘치는 내용은 창 아래쪽에서 서서히 흐려진다.
+        g.clip = (if self.scrolled { top } else { 0.0 }, MAX_HEIGHT - MARGIN + 6.0);
+        // 스크롤 막대가 카드를 가리지 않도록 오른쪽 여백까지 넓힌다.
+        let mut area = ui.available_rect_before_wrap();
+        let width = area.width();
+        area.max.x += MARGIN - 3.0;
+        let mut wide = ui.new_child(UiBuilder::new().max_rect(area));
+        let out = egui::ScrollArea::vertical().auto_shrink([false, true]).show(&mut wide, |ui| {
+            ui.set_max_width(width);
+            let no = self.scene_no;
+            let open = self.show_settings && !self.cfg.compact;
+            reveal(ui, g, "settings", open, |ui, g| {
+                card(ui, g, "settings", BLUE, false, |ui, g| self.settings(ui, g, &snap));
             });
-            // 내용에 맞춰 창 높이를 조절한다.
-            let height = (out.inner_rect.top() + out.content_size.y + 10.0).ceil().min(MAX_HEIGHT);
-            let want = Vec2::new(width(&self.cfg), height);
-            if (want - self.size).length() > 1.0 {
-                self.resize(&ctx, frame, want);
+            if let Some(n) = self.notice.clone() {
+                let r = card(ui, g, "notice", AMBER, true, |ui, _| {
+                    ui.label(RichText::new(n).size(11.5).color(AMBER));
+                });
+                if r.on_hover_text("누르면 사라집니다").clicked() {
+                    self.notice = None;
+                }
+            }
+            let text = |ui: &mut Ui, t: &str| ui.label(RichText::new(t).color(MUTED));
+            match &snap.agents {
+                None if snap.scanning => {
+                    text(ui, "지난 기록을 읽는 중입니다. 처음에는 조금 걸릴 수 있습니다.");
+                }
+                None => {}
+                Some(list) if list.is_empty() => {
+                    text(ui, "이 PC에서 Claude Code, ChatGPT(Codex), Gemini CLI, OpenCode의 기록을 찾지 못했습니다.");
+                }
+                Some(list) => {
+                    let shown: Vec<_> = list.iter().filter(|a| self.is_visible(a, &snap)).collect();
+                    if shown.is_empty() {
+                        text(ui, "모든 AI를 숨겼습니다. 설정에서 표시할 AI를 고르세요.");
+                    }
+                    for (i, a) in shown.iter().enumerate() {
+                        appear(ui, g, Id::unique((no, a.source.id())), i, |ui, g| match self.cfg.compact {
+                            true => self.agent_compact(ui, g, a, &snap, now),
+                            false => self.agent(ui, g, a, &snap, now),
+                        });
+                    }
+                    if shown.len() > 1 && !self.cfg.compact {
+                        appear(ui, g, Id::unique((no, "footer")), shown.len(), |ui, _| footer(ui, &shown));
+                    }
+                }
+            }
+            if !snap.errors.is_empty() {
+                let text = format!("읽지 못한 항목 {}개", snap.errors.len());
+                let list = snap.errors.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
+                ui.label(RichText::new(text).size(11.0).color(AMBER)).on_hover_text(list);
             }
         });
+        self.scrolled = out.state.unclamped_offset().y > 0.5;
+        out.inner_rect.top() + out.content_size.y + MARGIN
     }
+
+    /// 모아 둔 유리 조각에 빛의 흐름과 마우스 위치를 더해 그릴 준비를 한다.
+    fn glass(&mut self, ui: &Ui, g: Scene, body: Vec2) -> Shape {
+        let ctx = ui.ctx();
+        let (pointer, still, dt) = ctx.input(|i| {
+            (i.pointer.latest_pos(), i.pointer.time_since_last_movement(), i.stable_dt.min(1.0 / 30.0))
+        });
+        let active = pointer.is_some() && still < 4.0;
+        // 위젯 위에서 마우스를 움직일 때만 빛이 흐르고, 떠나거나 가만히 두면 서서히 멈춘다.
+        let near = spring(ctx, Id::unique("near"), 0.0, if active { 1.0 } else { 0.0 }, GENTLE);
+        if near > 0.0 && motion::enabled(ctx) {
+            self.phase += dt * near * 1.15;
+            ctx.request_repaint();
+        }
+        let id = Id::unique("pointer");
+        let last: Vec2 = ctx.data(|d| d.get_temp(id)).unwrap_or(body / 2.0);
+        let target = pointer.map_or(last, |p| p.to_vec2());
+        ctx.data_mut(|d| d.insert_temp(id, target));
+        let follow = |axis: &str, v: f32| spring(ctx, id.with(axis), v, v, SMOOTH);
+        // 새 화면은 유리가 살짝 부풀며 나타난다.
+        let grow = spring(ctx, Id::unique(("pop", self.scene_no)), 0.0, 1.0, SMOOTH);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, ui.ctx().content_rect().size());
+        let look = Look {
+            size: body,
+            body: Rect::from_min_size(egui::Pos2::ZERO, body).shrink(7.0 * (1.0 - grow).max(0.0)),
+            radius: BODY_RADIUS,
+            phase: self.phase,
+            pointer: vec2(follow("x", target.x), follow("y", target.y)),
+            pointer_glow: near.clamp(0.0, 1.0),
+            opacity: 1.0 - self.cfg.transparency.clamp(0.0, 0.45),
+        };
+        g.into_shape(screen, look)
+    }
+}
+
+/// 유리 테마에 맞춘 기본 모양
+fn style(s: &mut egui::Style) {
+    let white = |a: u8| Color32::from_white_alpha(a);
+    s.interaction.selectable_labels = false; // 글자 위를 잡고도 창을 옮길 수 있게
+    s.spacing.item_spacing = vec2(6.0, 5.0);
+    s.animation_time = if platform::animations_enabled() { 0.18 } else { 0.0 };
+    let v = &mut s.visuals;
+    v.override_text_color = Some(TEXT);
+    v.window_fill = Color32::from_rgba_unmultiplied(20, 32, 58, 246);
+    v.window_stroke = Stroke::new(1.0, white(46));
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.selection.bg_fill = BLUE;
+    let w = &mut v.widgets;
+    for (state, fill, edge) in [(&mut w.inactive, 26, 44), (&mut w.hovered, 48, 80), (&mut w.active, 70, 110)]
+    {
+        state.bg_fill = white(fill);
+        state.weak_bg_fill = white(fill);
+        state.bg_stroke = Stroke::new(1.0, white(edge));
+        state.fg_stroke = Stroke::new(1.5, TEXT);
+        state.corner_radius = CornerRadius::same(10);
+    }
+}
+
+/// 내용을 유리 카드에 담는다. 마우스를 올리면 살짝 떠오르고 누르면 눌린다.
+fn card(
+    ui: &mut Ui,
+    g: &mut Scene,
+    name: &str,
+    tint: Color32,
+    clickable: bool,
+    add: impl FnOnce(&mut Ui, &mut Scene),
+) -> Response {
+    let index = g.reserve_card();
+    // 카드 전체를 누를 수 있지만, 안에 있는 버튼이 우선한다.
+    let sense = if clickable { Sense::click() } else { Sense::hover() };
+    let r = ui.scope_builder(UiBuilder::new().id_salt(name).sense(sense), |ui| {
+        Frame::new().inner_margin(Margin::symmetric(11, 9)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui, g);
+        });
+    });
+    let r = r.response;
+    let to = |on: bool| if on && clickable { 1.0 } else { 0.0 };
+    let hover = spring(ui.ctx(), r.id.with("hover"), 0.0, to(r.contains_pointer()), LIQUID);
+    let press = spring(ui.ctx(), r.id.with("press"), 0.0, to(r.is_pointer_button_down_on()), LIQUID);
+    g.set_card(index, r.rect.expand(1.6 * hover - 3.0 * press), tint, hover);
+    if clickable { r.on_hover_cursor(egui::CursorIcon::PointingHand) } else { r }
+}
+
+/// 처음 나타날 때 순서대로 떠오르며 선명해진다.
+fn appear(ui: &mut Ui, g: &mut Scene, id: Id, order: usize, add: impl FnOnce(&mut Ui, &mut Scene)) {
+    let ctx = ui.ctx().clone();
+    let now = ctx.input(|i| i.time);
+    let start: f64 = ctx.data_mut(|d| *d.get_temp_mut_or(id.with("start"), now));
+    let started = now - start >= order as f64 * 0.045;
+    if !started {
+        ctx.request_repaint();
+    }
+    let t = spring(&ctx, id, 0.0, if started { 1.0 } else { 0.0 }, LIQUID);
+    let (alpha, offset) = (g.alpha, g.offset);
+    let shift = vec2(0.0, 18.0 * (1.0 - t));
+    g.alpha *= t.clamp(0.0, 1.0);
+    g.offset += shift;
+    ui.with_visual_transform(TSTransform::from_translation(shift), |ui| {
+        ui.multiply_opacity(t.clamp(0.0, 1.0));
+        add(ui, g);
+    });
+    (g.alpha, g.offset) = (alpha, offset);
+}
+
+/// 부드럽게 펼치고 접는 영역
+fn reveal(ui: &mut Ui, g: &mut Scene, name: &str, open: bool, add: impl FnOnce(&mut Ui, &mut Scene)) {
+    let ctx = ui.ctx().clone();
+    let id = ui.scope_id().with(name);
+    let target = if open { 1.0 } else { 0.0 };
+    let t = spring(&ctx, id, 0.0, target, SMOOTH).clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return;
+    }
+    let origin = ui.cursor().min;
+    let known: f32 = ctx.data(|d| d.get_temp(id.with("height"))).unwrap_or(0.0);
+    let area = Rect::from_min_size(origin, vec2(ui.available_width(), f32::INFINITY));
+    let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(area));
+    let (alpha, clip) = (g.alpha, g.clip);
+    if t < 1.0 {
+        let bottom = origin.y + known * t;
+        let visible =
+            Rect::from_min_max(pos2(f32::NEG_INFINITY, f32::NEG_INFINITY), pos2(f32::INFINITY, bottom));
+        child.shrink_clip_rect(visible);
+        child.multiply_opacity(t);
+        g.alpha *= t;
+        g.clip.1 = g.clip.1.min(bottom + 24.0 * t);
+    }
+    add(&mut child, g);
+    (g.alpha, g.clip) = (alpha, clip);
+    let full = child.min_rect().height();
+    ctx.data_mut(|d| d.insert_temp(id.with("height"), full));
+    ui.advance_cursor_after_rect(Rect::from_min_size(origin, vec2(area.width(), full * t)));
+    g.growing += full * (target - t);
+}
+
+/// 유리 슬라이더. 놓는 순간 true를 돌려준다.
+fn slider(ui: &mut Ui, g: &mut Scene, value: &mut f32, max: f32) -> bool {
+    let (r, response) = ui.allocate_exact_size(vec2(130.0, 20.0), Sense::click_and_drag());
+    let track = Rect::from_center_size(r.center(), vec2(r.width(), 8.0));
+    let (left, length) = (r.left() + 8.0, r.width() - 16.0);
+    if let Some(p) = response.interact_pointer_pos() {
+        *value = ((p.x - left) / length).clamp(0.0, 1.0) * max;
+    }
+    let held = if response.is_pointer_button_down_on() { 1.0 } else { 0.0 };
+    let grow = spring(ui.ctx(), response.id, 0.0, held, LIQUID);
+    let part = (*value / max).clamp(0.0, 1.0);
+    g.bar(track, BLUE, part);
+    let knob = Rect::from_center_size(
+        pos2(left + length * part, r.center().y),
+        vec2(17.0 + 6.0 * grow, 15.0 + 2.0 * grow),
+    );
+    ui.painter().rect_filled(knob, knob.height() / 2.0, Color32::from_rgb(250, 252, 255));
+    let done = response.drag_stopped() || response.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    done
+}
+
+/// 유리 스위치가 달린 한 줄
+fn toggle(
+    ui: &mut Ui,
+    g: &mut Scene,
+    on: &mut bool,
+    agent: Option<Source>,
+    name: &str,
+    note: &str,
+) -> Response {
+    let width = ui.available_width();
+    let builder = UiBuilder::new().id_salt(name).sense(Sense::click());
+    let mut r = ui
+        .scope_builder(builder, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_width(width);
+                ui.set_height(22.0);
+                if let Some(s) = agent {
+                    icons::agent(ui, s, 18.0);
+                }
+                ui.label(RichText::new(name).size(12.5));
+                ui.label(RichText::new(note).size(10.5).color(MUTED));
+            });
+        })
+        .response;
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    let t = spring(ui.ctx(), r.id.with("knob"), *on as u8 as f32, *on as u8 as f32, LIQUID);
+    let track = Rect::from_center_size(pos2(r.rect.right() - 17.0, r.rect.center().y), vec2(34.0, 20.0));
+    let mix = t.clamp(0.0, 1.0);
+    g.pill(track, Color32::WHITE, 0.12, 1.0);
+    g.pill(track, GREEN, 0.88, mix);
+    // 움직이는 동안 손잡이가 물방울처럼 늘어난다.
+    let stretch = 5.0 * (1.0 - (2.0 * mix - 1.0).abs());
+    let knob = Rect::from_center_size(
+        pos2(track.left() + 10.0 + 14.0 * t, track.center().y),
+        vec2(15.0 + stretch, 15.0 - stretch * 0.3),
+    );
+    ui.painter().rect_filled(knob, knob.height() / 2.0, Color32::from_rgb(250, 252, 255));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn no_limit_reason(s: Source) -> (&'static str, &'static str) {
@@ -446,32 +797,12 @@ fn no_limit_reason(s: Source) -> (&'static str, &'static str) {
     }
 }
 
-fn icon_button(ui: &mut Ui, icon: Icon, hint: &str, active: bool) -> bool {
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), Sense::click());
-    if r.hovered() {
-        ui.painter().rect_filled(rect, 5.0, TRACK);
-    }
-    icons::paint(ui.painter(), rect.center(), 12.0, icon, if active { GREEN } else { MUTED });
-    r.on_hover_text(hint).clicked()
-}
-
 fn chevron(ui: &mut Ui, open: bool) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
-    let (c, y) = (r.center(), if open { -2.0 } else { 2.0 });
-    let points = vec![c + Vec2::new(-3.5, -y), c + Vec2::new(0.0, y), c + Vec2::new(3.5, -y)];
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+    let t = spring(ui.ctx(), ui.scope_id().with("chevron"), 0.0, if open { 1.0 } else { 0.0 }, LIQUID);
+    let (c, y) = (r.center(), 2.0 - 4.0 * t);
+    let points = vec![c + vec2(-3.5, -y), c + vec2(0.0, y), c + vec2(3.5, -y)];
     ui.painter().line(points, Stroke::new(1.4, MUTED));
-}
-
-fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::Response {
-    Frame::new()
-        .fill(CARD)
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .response
 }
 
 /// 값이 최근 것이면 일시적인 실패는 알리지 않는다.
@@ -495,12 +826,13 @@ fn reset_text(l: &Limit, now: i64) -> String {
     }
 }
 
-fn limit_donut(ui: &mut Ui, l: &Limit, now: i64) {
+fn limit_donut(ui: &mut Ui, g: &mut Scene, id: Id, l: &Limit, now: i64) {
     let left = l.remaining_percent(now);
+    let fill = spring(ui.ctx(), id, 0.0, left as f32 / 100.0, GENTLE);
     let r = ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-        icons::donut(ui.painter(), rect, left as f32 / 100.0, level_color(left), TRACK);
+        ui.spacing_mut().item_spacing.y = 3.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), Sense::hover());
+        g.ring(rect, level_color(left), fill);
         let font = egui::FontId::proportional(11.5);
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format::percent_left(left), font, TEXT);
         ui.add(egui::Label::new(RichText::new(&l.label).size(10.0).color(MUTED)).truncate());
@@ -511,26 +843,19 @@ fn limit_donut(ui: &mut Ui, l: &Limit, now: i64) {
     r.response.on_hover_text(hint.replace("\n\n", "\n"));
 }
 
-fn limit_row(ui: &mut Ui, l: &Limit, now: i64) {
+fn limit_row(ui: &mut Ui, g: &mut Scene, id: Id, l: &Limit, now: i64) {
     let left = l.remaining_percent(now);
     let color = level_color(left);
     ui.horizontal(|ui| {
         icons::small(ui, if l.label.contains("시간") { Icon::Clock } else { Icon::Calendar }, color);
         ui.label(RichText::new(&l.label).size(11.5).color(MUTED));
-        ui.label(
-            RichText::new(format!("{} 남음", format::percent_left(left))).size(12.5).strong().color(color),
-        );
+        ui.label(RichText::new(format!("{} 남음", format::percent_left(left))).size(12.5).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(reset_text(l, now)).size(10.5).color(MUTED));
         });
     });
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
-    ui.painter().rect_filled(r, 3.0, TRACK);
-    if left > 0.0 {
-        let mut fill = r;
-        fill.set_width((r.width() * left as f32 / 100.0).max(6.0));
-        ui.painter().rect_filled(fill, 3.0, color);
-    }
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    g.bar(r, color, spring(ui.ctx(), id, 0.0, left as f32 / 100.0, GENTLE));
 }
 
 fn stat(ui: &mut Ui, icon: Icon, name: &str, t: Tokens) {
@@ -556,8 +881,8 @@ fn row(ui: &mut Ui, name: &str, value: u64) {
 }
 
 fn line(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 7.0), Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, TRACK));
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 7.0), Sense::hover());
+    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, LINE));
 }
 
 fn details(ui: &mut Ui, a: &AgentReport) {

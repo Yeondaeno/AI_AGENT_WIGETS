@@ -1,7 +1,9 @@
 //! 아이콘과 도넛 그래프. 글꼴에 따라 특수문자가 빠질 수 있어 모두 직접 그린다.
 
 use ai_usage::model::Source;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, vec2};
+use eframe::egui::{
+    Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, emath::Rot2, vec2,
+};
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy)]
@@ -45,12 +47,7 @@ pub fn paint(p: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
             p.circle_filled(at(0.0, -3.0), 3.4 * u, color);
             line(at(0.0, 0.0), at(0.0, 6.0));
         }
-        Icon::Refresh => {
-            arc(p, center, 5.0 * u, -0.055, 0.78, s);
-            let tip = on_circle(center, 5.0 * u, 0.725);
-            line(tip, tip + vec2(-3.8, -1.6) * u);
-            line(tip, tip + vec2(-2.0, 3.6) * u);
-        }
+        Icon::Refresh => refresh(p, center, size, 0.0, color),
         Icon::Donut => {
             p.circle_stroke(center, 4.4 * u, Stroke::new(2.6 * u, color.gamma_multiply(0.4)));
             arc(p, center, 4.4 * u, -0.25, 0.65, Stroke::new(2.6 * u, color));
@@ -84,6 +81,18 @@ pub fn paint(p: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
                 p.rect_filled(Rect::from_min_max(at(x - 1.4, top), at(x + 1.4, 5.5)), 0.6 * u, color);
             }
         }
+    }
+}
+
+/// 새로고침 아이콘. `turn`바퀴만큼 돌려서 그린다.
+pub fn refresh(p: &Painter, center: Pos2, size: f32, turn: f32, color: Color32) {
+    let u = size / 12.0;
+    let s = Stroke::new((1.4 * u).max(1.0), color);
+    arc(p, center, 5.0 * u, turn - 0.055, 0.78, s);
+    let tip = on_circle(center, 5.0 * u, turn + 0.725);
+    let spin = Rot2::from_angle(turn * TAU);
+    for end in [vec2(-3.8, -1.6), vec2(-2.0, 3.6)] {
+        p.line_segment([tip, tip + spin * end * u], s);
     }
 }
 
@@ -126,8 +135,12 @@ pub fn agent(ui: &mut Ui, source: Source, size: f32) {
             p.line_segment([at(-5.5, 1.0), at(5.5, 1.0)], s);
         }
         Source::Codex => {
-            p.line(vec![at(-5.0, -3.8), at(-1.2, 0.0), at(-5.0, 3.8)], s);
-            p.line_segment([at(0.6, 4.0), at(5.4, 4.0)], s);
+            // 말풍선 안의 깜빡이는 커서
+            let bubble = Rect::from_min_max(at(-6.0, -5.6), at(6.0, 3.2));
+            p.rect_stroke(bubble, 3.0 * u, s, StrokeKind::Middle);
+            p.line(vec![at(-2.6, 3.2), at(-2.6, 6.2), at(0.8, 3.2)], s);
+            p.line(vec![at(-3.0, -3.0), at(-1.0, -1.2), at(-3.0, 0.6)], s);
+            p.line_segment([at(0.6, 0.6), at(3.2, 0.6)], s);
         }
         Source::Gemini => {
             for (w, h) in [(2.0, 6.6), (6.6, 2.0)] {
@@ -140,19 +153,6 @@ pub fn agent(ui: &mut Ui, source: Source, size: f32) {
             p.line(vec![at(3.0, -3.4), at(6.2, 0.0), at(3.0, 3.4)], s);
             p.line_segment([at(1.3, -4.6), at(-1.3, 4.6)], s);
         }
-    }
-}
-
-/// 남은 비율(0~1)만큼 채운 도넛. 12시 방향에서 시계 방향으로 찬다.
-pub fn donut(p: &Painter, rect: Rect, left: f32, color: Color32, track: Color32) {
-    let width = 5.0;
-    let radius = (rect.width() - width) / 2.0;
-    p.circle_stroke(rect.center(), radius, Stroke::new(width, track));
-    if left >= 0.999 {
-        p.circle_stroke(rect.center(), radius, Stroke::new(width, color));
-    } else if left > 0.0 {
-        // 1%도 보이도록 최소 길이를 둔다.
-        arc(p, rect.center(), radius, -0.25, left.max(0.02), Stroke::new(width, color));
     }
 }
 

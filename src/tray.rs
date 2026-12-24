@@ -58,7 +58,7 @@ mod windows {
                 }
             }));
 
-            let img = platform::icon();
+            let img = platform::tray_icon();
             let icon = TrayIconBuilder::new()
                 .with_tooltip("AI 사용량")
                 .with_icon(Icon::from_rgba(img.rgba, img.width, img.height)?)
