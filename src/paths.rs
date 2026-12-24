@@ -117,6 +117,51 @@ pub fn opencode_dirs(cfg: &Config) -> Vec<PathBuf> {
     existing(dirs)
 }
 
+/// 환경 변수로 정한 폴더와, 홈 폴더 아래의 기본 위치들
+fn agent_dirs(cfg: &Config, var: &str, places: &[&str]) -> Vec<PathBuf> {
+    let mut dirs = env_dirs(var);
+    dirs.extend(homes(cfg).iter().flat_map(|h| places.iter().map(|p| h.join(p))));
+    existing(dirs)
+}
+
+pub fn kilo_dirs(cfg: &Config) -> Vec<PathBuf> {
+    let mut dirs = env_dirs("XDG_DATA_HOME").into_iter().map(|d| d.join("kilo")).collect::<Vec<_>>();
+    dirs.extend(homes(cfg).into_iter().map(|h| h.join(".local/share/kilo")));
+    existing(dirs)
+}
+
+pub fn grok_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "GROK_HOME", &[".grok"])
+}
+
+pub fn hermes_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "HERMES_HOME", &[".hermes", "AppData/Local/hermes"])
+}
+
+pub fn copilot_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "COPILOT_HOME", &[".copilot"])
+}
+
+pub fn qwen_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "QWEN_HOME", &[".qwen"])
+}
+
+pub fn kimi_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "KIMI_CODE_HOME", &[".kimi-code", ".kimi"])
+}
+
+pub fn cline_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "CLINE_DATA_DIR", &[".cline/data"])
+}
+
+pub fn pi_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "PI_CODING_AGENT_DIR", &[".pi/agent"])
+}
+
+pub fn openclaw_dirs(cfg: &Config) -> Vec<PathBuf> {
+    agent_dirs(cfg, "OPENCLAW_STATE_DIR", &[".openclaw"])
+}
+
 /// `dir` 아래에서 확장자가 맞는 파일을 이름순으로 찾는다.
 pub fn files_with_suffix(dir: &Path, suffixes: &[&str]) -> Vec<PathBuf> {
     WalkDir::new(dir)

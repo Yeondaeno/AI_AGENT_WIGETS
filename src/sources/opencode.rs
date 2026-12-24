@@ -1,17 +1,16 @@
-//! OpenCode(CLI·데스크톱 앱).
+//! OpenCode(CLI·데스크톱 앱)와, 여기서 갈라져 나와 형식이 같은 Kilo Code.
 //!
 //! 위치: `~/.local/share/opencode/opencode*.db`(SQLite) 또는 예전 버전의 `storage/message/**/*.json`.
+//! Kilo Code는 `~/.local/share/kilo/kilo*.db`.
 
-use super::{changed, guard};
+use super::{changed, guard, has_table, open_db};
 use crate::config::Config;
 use crate::model::{Event, Source, Tokens};
 use crate::paths;
 use crate::store::Store;
 use anyhow::Result;
-use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 struct Message {
@@ -55,42 +54,44 @@ struct Cache {
 }
 
 pub fn scan(store: &Store, cfg: &Config, errors: &mut Vec<String>) {
-    for dir in paths::opencode_dirs(cfg) {
+    scan_dirs(store, Source::OpenCode, paths::opencode_dirs(cfg), errors);
+}
+
+pub fn scan_kilo(store: &Store, cfg: &Config, errors: &mut Vec<String>) {
+    scan_dirs(store, Source::Kilo, paths::kilo_dirs(cfg), errors);
+}
+
+fn scan_dirs(store: &Store, source: Source, dirs: Vec<PathBuf>, errors: &mut Vec<String>) {
+    for dir in dirs {
         for path in paths::files_with_suffix(&dir.join("storage/message"), &[".json"]) {
-            guard(&path, errors, scan_json(store, &path));
+            guard(&path, errors, scan_json(store, source, &path));
         }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for path in rd.flatten().map(|e| e.path()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if name.starts_with("opencode") && name.ends_with(".db") {
-                guard(&path, errors, scan_db(store, &path));
+            if name.starts_with(source.id()) && name.ends_with(".db") {
+                guard(&path, errors, scan_db(store, source, &path));
             }
         }
     }
 }
 
-fn scan_json(store: &Store, path: &Path) -> Result<()> {
+fn scan_json(store: &Store, source: Source, path: &Path) -> Result<()> {
     let Some((now, _)) = changed(store, path)? else { return Ok(()) };
     let data = std::fs::read_to_string(path)?;
     store.transaction(|store| {
         if let Some(e) = parse(&data) {
-            store.add_event(Source::OpenCode, &e)?;
+            store.add_event(source, &e)?;
         }
         store.set_file_state(&path.to_string_lossy(), &now)
     })
 }
 
 /// 원본 DB는 읽기 전용으로 열고, 마지막으로 본 갱신 시각 이후의 메시지만 읽는다.
-fn scan_db(store: &Store, path: &Path) -> Result<()> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_secs(2))?;
+fn scan_db(store: &Store, source: Source, path: &Path) -> Result<()> {
+    let db = open_db(path)?;
     for table in ["message", "session_message"] {
-        let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-            [table],
-            |r| r.get(0),
-        )?;
-        if !exists {
+        if !has_table(&db, table)? {
             continue;
         }
         let id = format!("{}#{table}", path.display());
@@ -103,7 +104,7 @@ fn scan_db(store: &Store, path: &Path) -> Result<()> {
             while let Some(r) = rows.next()? {
                 state.mtime = r.get(0)?;
                 if let Some(e) = parse(&r.get::<_, String>(1)?) {
-                    store.add_event(Source::OpenCode, &e)?;
+                    store.add_event(source, &e)?;
                 }
             }
             store.set_file_state(&id, &state)

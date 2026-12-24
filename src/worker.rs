@@ -6,7 +6,6 @@ use ai_usage::model::Source;
 use ai_usage::sources::{self, AgentReport};
 use ai_usage::{paths, store::Store};
 use eframe::egui;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +14,8 @@ use std::time::Duration;
 pub struct Snapshot {
     /// 첫 스캔이 끝나기 전에는 None
     pub agents: Option<Vec<AgentReport>>,
+    /// 이 PC에서 찾은 AI. 연결 여부와는 상관없다.
+    pub found: Vec<Source>,
     pub scanning: bool,
     pub errors: Vec<String>,
     /// Claude 남은 사용량을 가져오지 못한 이유
@@ -27,7 +28,7 @@ pub struct Worker {
     shared: Arc<Mutex<Snapshot>>,
     scan: Sender<()>,
     claude: Sender<()>,
-    claude_paused: Arc<AtomicBool>,
+    cfg: Arc<Mutex<Config>>,
 }
 
 impl Worker {
@@ -35,17 +36,16 @@ impl Worker {
         let shared = Arc::new(Mutex::new(Snapshot { scanning: true, ..Default::default() }));
         let (scan, scan_rx) = mpsc::channel();
         let (claude, claude_rx) = mpsc::channel();
-        let claude_paused = Arc::new(AtomicBool::new(cfg.is_hidden(Source::ClaudeCode)));
+        let cfg = Arc::new(Mutex::new(cfg.clone()));
         {
             let (cfg, ctx, shared) = (cfg.clone(), ctx.clone(), shared.clone());
             std::thread::spawn(move || scan_loop(cfg, ctx, shared, scan_rx));
         }
         {
-            let (cfg, scan, shared, paused) =
-                (cfg.clone(), scan.clone(), shared.clone(), claude_paused.clone());
-            std::thread::spawn(move || claude_loop(cfg, shared, claude_rx, scan, paused));
+            let (cfg, scan, shared) = (cfg.clone(), scan.clone(), shared.clone());
+            std::thread::spawn(move || claude_loop(cfg, shared, claude_rx, scan));
         }
-        Worker { shared, scan, claude, claude_paused }
+        Worker { shared, scan, claude, cfg }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -57,12 +57,10 @@ impl Worker {
         let _ = self.claude.send(());
     }
 
-    /// Claude를 화면에서 숨긴 동안에는 남은 사용량을 묻지 않는다.
-    pub fn pause_claude(&self, pause: bool) {
-        self.claude_paused.store(pause, Ordering::Relaxed);
-        if !pause {
-            let _ = self.claude.send(());
-        }
+    /// 연결한 AI가 바뀌면 바로 다시 읽는다.
+    pub fn set_config(&self, cfg: &Config) {
+        *self.cfg.lock().unwrap() = cfg.clone();
+        self.refresh();
     }
 }
 
@@ -102,9 +100,10 @@ fn wait(rx: &Receiver<()>, time: Duration) -> bool {
     }
 }
 
-fn scan_loop(cfg: Config, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>) {
+fn scan_loop(cfg: Arc<Mutex<Config>>, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>) {
     let mut store = None;
     loop {
+        let cfg = cfg.lock().unwrap().clone();
         shared.lock().unwrap().scanning = true;
         ctx.request_repaint();
         let result = (|| {
@@ -114,15 +113,17 @@ fn scan_loop(cfg: Config, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: 
             let store = store.as_ref().expect("바로 위에서 열었음");
             let errors = sources::scan(store, &cfg);
             let agents = sources::report(store, &cfg, chrono::Local::now().timestamp())?;
-            anyhow::Ok((agents, errors))
+            let found = Source::ALL.into_iter().filter(|s| sources::found(&cfg, *s)).collect();
+            anyhow::Ok((agents, errors, found))
         })();
         {
             let mut s = shared.lock().unwrap();
             s.scanning = false;
             match result {
-                Ok((agents, errors)) => {
+                Ok((agents, errors, found)) => {
                     s.agents = Some(agents);
                     s.errors = errors;
+                    s.found = found;
                 }
                 Err(e) => s.errors = vec![format!("{e:#}")],
             }
@@ -134,20 +135,24 @@ fn scan_loop(cfg: Config, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: 
     }
 }
 
-fn claude_loop(
-    cfg: Config,
-    shared: Arc<Mutex<Snapshot>>,
-    rx: Receiver<()>,
-    scan: Sender<()>,
-    paused: Arc<AtomicBool>,
-) {
-    if !cfg.query_claude_usage || paths::claude_dirs(&cfg).is_empty() {
+fn claude_loop(cfg: Arc<Mutex<Config>>, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>, scan: Sender<()>) {
+    let (enabled, minutes) = {
+        let cfg = cfg.lock().unwrap();
+        (cfg.query_claude_usage, cfg.claude_query_minutes)
+    };
+    if !enabled {
         return;
     }
-    let base = Duration::from_secs(cfg.claude_query_minutes.max(1) * 60);
+    let base = Duration::from_secs(minutes.max(1) * 60);
     let mut delay = base;
     loop {
-        if paused.load(Ordering::Relaxed) {
+        let ask = {
+            let cfg = cfg.lock().unwrap();
+            // 연결할 AI를 정하기 전에는 설치되어 있을 때만 묻는다.
+            cfg.is_connected(Source::ClaudeCode)
+                && (cfg.connected.is_some() || !paths::claude_dirs(&cfg).is_empty())
+        };
+        if !ask {
             if !wait(&rx, base) {
                 return;
             }

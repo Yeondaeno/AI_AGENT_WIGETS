@@ -9,11 +9,35 @@ pub enum Source {
     Codex,
     Gemini,
     OpenCode,
+    Grok,
+    Hermes,
+    Copilot,
+    Qwen,
+    Kimi,
+    Kilo,
+    Cline,
+    Pi,
+    OpenClaw,
 }
 
 impl Source {
-    pub const ALL: [Source; 5] =
-        [Source::ClaudeCode, Source::Cowork, Source::Codex, Source::Gemini, Source::OpenCode];
+    /// 화면에 나오는 순서
+    pub const ALL: [Source; 14] = [
+        Source::ClaudeCode,
+        Source::Cowork,
+        Source::Codex,
+        Source::Gemini,
+        Source::OpenCode,
+        Source::Grok,
+        Source::Hermes,
+        Source::Copilot,
+        Source::Qwen,
+        Source::Kimi,
+        Source::Kilo,
+        Source::Cline,
+        Source::Pi,
+        Source::OpenClaw,
+    ];
 
     /// DB에 저장되는 값이므로 바꾸면 기존 기록과 연결이 끊긴다.
     pub fn id(self) -> &'static str {
@@ -23,6 +47,15 @@ impl Source {
             Source::Codex => "codex",
             Source::Gemini => "gemini",
             Source::OpenCode => "opencode",
+            Source::Grok => "grok",
+            Source::Hermes => "hermes",
+            Source::Copilot => "copilot",
+            Source::Qwen => "qwen",
+            Source::Kimi => "kimi",
+            Source::Kilo => "kilo",
+            Source::Cline => "cline",
+            Source::Pi => "pi",
+            Source::OpenClaw => "openclaw",
         }
     }
 
@@ -37,7 +70,21 @@ impl Source {
             Source::Codex => "ChatGPT",
             Source::Gemini => "Gemini CLI",
             Source::OpenCode => "OpenCode",
+            Source::Grok => "Grok",
+            Source::Hermes => "Hermes Agent",
+            Source::Copilot => "GitHub Copilot CLI",
+            Source::Qwen => "Qwen Code",
+            Source::Kimi => "Kimi Code",
+            Source::Kilo => "Kilo Code",
+            Source::Cline => "Cline",
+            Source::Pi => "Pi",
+            Source::OpenClaw => "OpenClaw",
         }
+    }
+
+    /// 요금제의 남은 사용량까지 알 수 있는 AI. 나머지는 쓴 토큰만 PC에 기록한다.
+    pub fn has_limits(self) -> bool {
+        matches!(self, Source::ClaudeCode | Source::Codex)
     }
 }
 

@@ -9,7 +9,7 @@ use crate::{platform, worker::Snapshot, worker::Worker};
 use ai_usage::claude_limits::Problem;
 use ai_usage::config::{Config, Theme};
 use ai_usage::model::{Limit, Source, Tokens};
-use ai_usage::sources::AgentReport;
+use ai_usage::sources::{self, AgentReport};
 use ai_usage::{format, paths, statusline};
 use eframe::egui::{
     self, Align, Color32, Frame, Id, Layout, Margin, Rect, Response, RichText, Sense, Shape, Stroke, Ui,
@@ -49,6 +49,8 @@ pub struct App {
     worker: Worker,
     expanded: HashSet<Source>,
     show_settings: bool,
+    /// 연결할 AI를 고르는 화면이 열려 있는지
+    show_connections: bool,
     autostart: bool,
     claude_connected: bool,
     /// 설정 변경 결과나 오류 안내
@@ -56,6 +58,10 @@ pub struct App {
     last_notice: String,
     /// 마지막으로 요청한 창 크기
     size: Vec2,
+    /// 화면 아래로 넘치지 않게 위로 올렸다면 (지금 높이, 원래 높이)
+    lifted: Option<(f32, f32)>,
+    /// 내용이 이보다 길면 스크롤한다.
+    max_height: f32,
     /// 트레이 아이콘을 만들지 못하면 None. 이때는 닫기 버튼이 프로그램을 끝낸다.
     tray: Option<Tray>,
     quitting: bool,
@@ -93,11 +99,14 @@ impl App {
             cfg,
             expanded: HashSet::new(),
             show_settings: false,
+            show_connections: false,
             autostart: platform::autostart_enabled(),
             claude_connected: statusline::is_connected(),
             notice: warning,
             last_notice: String::new(),
             size: Vec2::ZERO,
+            lifted: None,
+            max_height: MAX_HEIGHT,
             logo: icons::texture(ctx, "app", &platform::icon()),
             scene_no: 0,
             leaving: None,
@@ -246,7 +255,10 @@ impl App {
         match icon {
             Icon::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
             Icon::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
-            Icon::Settings => self.show_settings = !self.show_settings,
+            Icon::Settings => {
+                self.show_settings = !self.show_settings;
+                self.show_connections = false;
+            }
             Icon::Donut => self.switch_view(View::Compact),
             Icon::List => self.switch_view(View::Full),
             Icon::Shrink => self.switch_view(View::Mini),
@@ -297,40 +309,93 @@ impl App {
         self.save_config();
     }
 
-    fn is_logged_out(a: &AgentReport, snap: &Snapshot) -> bool {
-        a.logged_out || (a.source == Source::ClaudeCode && snap.claude_problem == Some(Problem::NotLoggedIn))
+    /// 처음 실행하면 이 PC에서 쓰고 있는 AI를 연결해 둔다.
+    fn connect_first(&mut self, snap: &Snapshot) {
+        let (None, Some(agents)) = (&self.cfg.connected, &snap.agents) else { return };
+        let used = sources::in_use(&self.cfg, agents);
+        if !used.is_empty() {
+            self.cfg.connected = Some(used.iter().map(|s| s.id().into()).collect());
+            self.connections_changed();
+        }
     }
 
-    fn is_visible(&self, a: &AgentReport, snap: &Snapshot) -> bool {
-        !self.cfg.is_hidden(a.source) && !(self.cfg.hide_logged_out && Self::is_logged_out(a, snap))
+    fn connections_changed(&mut self) {
+        self.save_config();
+        self.worker.set_config(&self.cfg);
     }
 
-    /// 표시할 AI 고르기
-    fn agent_settings(&mut self, ui: &mut Ui, g: &mut Scene, snap: &Snapshot) {
+    fn is_visible(&self, s: Source) -> bool {
+        self.cfg.connected.is_some() && self.cfg.is_connected(s)
+    }
+
+    /// 연결할 AI를 고르는 화면
+    fn connections(&mut self, ui: &mut Ui, g: &mut Scene, snap: &Snapshot) {
         let pal = theme::colors(ui);
-        ui.label(RichText::new("표시할 AI").size(SMALL).color(pal.muted))
-            .on_hover_text("숨긴 동안에도 토큰은 계속 기록되므로 다시 켜면 그대로 이어집니다.");
-        for a in snap.agents.iter().flatten() {
-            let mut on = !self.cfg.is_hidden(a.source);
-            let note = if Self::is_logged_out(a, snap) { "로그인 안 됨" } else { "" };
-            if toggle(ui, g, &mut on, Some(a.source), a.source.name(), note).changed() {
-                self.cfg.set_hidden(a.source, !on);
-                self.save_config();
-                if a.source == Source::ClaudeCode {
-                    self.worker.pause_claude(!on);
+        ui.horizontal(|ui| {
+            ui.set_height(24.0);
+            ui.label(RichText::new("AI 연결").size(BODY).family(bold()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("완료").clicked() {
+                    self.show_connections = false;
+                }
+            });
+        });
+        let hint = "연결한 AI만 화면에 나옵니다. 끊어도 지금까지 쌓인 토큰 기록은 남습니다.";
+        ui.label(RichText::new(hint).size(SMALL).color(pal.muted));
+        let (here, absent): (Vec<_>, Vec<_>) =
+            Source::ALL.into_iter().partition(|s| snap.found.contains(s) || has_history(snap, *s));
+        for (title, list) in [("이 PC에서 찾음", here), ("이 PC에서 찾지 못함", absent)] {
+            if list.is_empty() {
+                continue;
+            }
+            line(ui);
+            ui.label(RichText::new(title).size(SMALL).color(pal.muted));
+            for s in list {
+                let mut on = self.is_visible(s);
+                let note = if s.has_limits() { "남은 사용량도 표시" } else { "" };
+                if toggle(ui, g, &mut on, Some(s), s.name(), note).changed() {
+                    self.cfg.set_connected(s, on);
+                    self.connections_changed();
                 }
             }
         }
-        let hint = "로그인하지 않은 것이 확실한 AI만 숨깁니다. 로그인하면 자동으로 다시 나타납니다.";
-        let r = toggle(ui, g, &mut self.cfg.hide_logged_out, None, "로그인 안 된 AI 숨기기", "");
-        if r.on_hover_text(hint).changed() {
-            self.save_config();
+        line(ui);
+        ui.label(RichText::new("연결할 수 없음").size(SMALL).color(pal.muted));
+        ui.horizontal(|ui| {
+            ui.set_height(24.0);
+            icons::agent(ui, icons::CURSOR);
+            ui.label(RichText::new("Cursor").size(BODY));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("웹에서 보기").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://cursor.com/dashboard?tab=usage"));
+                }
+            });
+        });
+        let why = "사용량을 PC에 남기지 않아 웹에서만 볼 수 있습니다.";
+        ui.label(RichText::new(why).size(SMALL).color(pal.muted));
+    }
+
+    fn open_connections(&mut self) {
+        self.show_connections = true;
+        self.show_settings = false;
+        if self.cfg.compact {
+            self.switch_view(View::Full);
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui, g: &mut Scene, snap: &Snapshot) {
+    fn settings(&mut self, ui: &mut Ui, g: &mut Scene) {
         let pal = theme::colors(ui);
-        self.agent_settings(ui, g, snap);
+        ui.horizontal(|ui| {
+            ui.set_height(24.0);
+            ui.label(RichText::new("AI 연결").size(BODY));
+            let count = Source::ALL.into_iter().filter(|s| self.is_visible(*s)).count();
+            ui.label(RichText::new(format!("{count}개")).size(SMALL).color(pal.muted));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("고르기").clicked() {
+                    self.open_connections();
+                }
+            });
+        });
         line(ui);
         ui.horizontal(|ui| {
             ui.set_height(24.0);
@@ -389,7 +454,7 @@ impl App {
     fn agent_card(&self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, open: bool, now: i64) {
         let pal = theme::colors(ui);
         ui.horizontal(|ui| {
-            icons::agent(ui, a.source);
+            icons::agent(ui, a.source.id());
             let name = ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
             if a.source == Source::Codex {
                 name.on_hover_text(
@@ -413,7 +478,7 @@ impl App {
                 self.claude_status(ui, snap);
             }
         } else if a.limits.is_empty() {
-            let (text, why) = no_limit_reason(a.source);
+            let (text, why) = no_limit_reason(a);
             ui.label(RichText::new(text).size(SMALL).color(pal.muted)).on_hover_text(why);
         }
         ui.add_space(8.0);
@@ -435,7 +500,7 @@ impl App {
         let pal = theme::colors(ui);
         let r = card(ui, g, a.source.id(), true, |ui, g| {
             ui.horizontal(|ui| {
-                icons::agent(ui, a.source);
+                icons::agent(ui, a.source.id());
                 ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -494,26 +559,37 @@ impl App {
 
 impl App {
     /// 창 크기를 바꾼다. 화면 오른쪽이나 아래쪽에 둔 창은 그쪽 가장자리를 고정해 화면 밖으로 나가지 않게 한다.
+    /// 높이만 늘어 화면 아래로 넘칠 때는 잠시 위로 올렸다가, 줄어들면 원래 자리로 되돌린다.
     fn resize(&mut self, ctx: &egui::Context, frame: &eframe::Frame, want: Vec2) {
         let old = std::mem::replace(&mut self.size, want);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
-        if old.x == want.x || old == Vec2::ZERO {
+        if old == Vec2::ZERO {
             return;
         }
         let Some(w) = frame.winit_window() else { return };
-        let (Some(m), Ok(pos)) = (w.current_monitor(), w.outer_position()) else { return };
+        let (Some(area), Ok(pos)) = (platform::work_area(w), w.outer_position()) else { return };
         let scale = ctx.pixels_per_point();
-        let axis = |pos: i32, old: f32, new: f32, start: i32, length: u32| {
-            let (pos, start, length) = (pos as f32 / scale, start as f32 / scale, length as f32 / scale);
-            let far_side = pos + old / 2.0 > start + length / 2.0;
-            let pos = if far_side { pos + old - new } else { pos };
-            pos.min(start + length - new).max(start)
+        let (area, pos) = (area / scale, pos2(pos.x as f32, pos.y as f32) / scale);
+        let fit = |pos: f32, new: f32, start: f32, end: f32| pos.min(end - new).max(start);
+        let to = if old.x == want.x {
+            let home = self.lifted.filter(|(now, _)| (now - pos.y).abs() < 2.0).map_or(pos.y, |l| l.1);
+            let y = fit(home, want.y, area.top(), area.bottom());
+            self.lifted = (y != home).then_some((y, home));
+            pos2(pos.x, y)
+        } else {
+            self.lifted = None;
+            let axis = |pos: f32, old: f32, new: f32, start: f32, end: f32| {
+                let far_side = pos + old / 2.0 > (start + end) / 2.0;
+                fit(if far_side { pos + old - new } else { pos }, new, start, end)
+            };
+            pos2(
+                axis(pos.x, old.x, want.x, area.left(), area.right()),
+                axis(pos.y, old.y, want.y, area.top(), area.bottom()),
+            )
         };
-        let (mp, ms) = (m.position(), m.size());
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-            axis(pos.x, old.x, want.x, mp.x, ms.width),
-            axis(pos.y, old.y, want.y, mp.y, ms.height),
-        )));
+        if to != pos {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+        }
     }
 }
 
@@ -553,12 +629,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         platform::clear_behind(frame);
         let ctx = ui.ctx().clone();
+        self.connect_first(&self.worker.snapshot());
         // 남은 시간 표시를 위해 가끔만 다시 그린다. 움직이는 것이 없으면 CPU를 거의 쓰지 않는다.
         ctx.request_repaint_after(Duration::from_secs(20));
         self.light = theme::update(&ctx, self.cfg.theme);
         let fade = self.fade(&ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.show_settings = false;
+            self.show_connections = false;
         }
 
         // 빈 곳을 끌면 창이 움직인다. 버튼과 카드가 위에 놓이도록 가장 먼저 등록한다.
@@ -570,10 +648,13 @@ impl eframe::App for App {
         let mut g = Scene::default();
         g.alpha = fade;
         let glass = ui.painter().add(Shape::Noop); // 유리는 맨 아래에 그리지만 모양은 마지막에 정해진다
+        let screen = frame.winit_window().and_then(|w| platform::work_area(w));
+        self.max_height =
+            screen.map_or(MAX_HEIGHT, |r| (r.height() / ctx.pixels_per_point()).min(MAX_HEIGHT));
         // 창 크기가 바뀌는 중에도 배치가 흔들리지 않도록 창과 상관없는 크기로 배치한다.
         let area = Rect::from_min_size(
             pos2(MARGIN, MARGIN),
-            vec2(width(&self.cfg) - 2.0 * MARGIN, MAX_HEIGHT - 2.0 * MARGIN),
+            vec2(width(&self.cfg) - 2.0 * MARGIN, self.max_height - 2.0 * MARGIN),
         );
         let natural = ui
             .scope_builder(UiBuilder::new().max_rect(area), |ui| {
@@ -586,9 +667,9 @@ impl eframe::App for App {
             .inner;
 
         // 내용이 늘어날 때는 창을 먼저 키우고, 줄어들 때는 유리가 다 줄어든 뒤 창을 줄인다.
-        let target = (natural.y + g.growing).ceil().min(MAX_HEIGHT);
+        let target = (natural.y + g.growing).ceil().min(self.max_height);
         let id = Id::unique(("body", self.scene_no));
-        let height = spring(&ctx, id, natural.y, natural.y, SMOOTH).max(natural.y).min(MAX_HEIGHT);
+        let height = spring(&ctx, id, natural.y, natural.y, SMOOTH).max(natural.y).min(self.max_height);
         let settled = (height - target).abs() < 1.0;
         let want = vec2(natural.x.ceil(), target);
         if want.x != self.size.x || want.y > self.size.y + 1.0 || (settled && want.y < self.size.y - 1.0) {
@@ -624,7 +705,7 @@ impl App {
         r.on_hover_cursor(egui::CursorIcon::PointingHand);
 
         let mut items = Vec::new();
-        for a in snap.agents.iter().flatten().filter(|a| self.is_visible(a, &snap)) {
+        for a in snap.agents.iter().flatten().filter(|a| self.is_visible(a.source)) {
             let left = |l: &Limit| l.remaining_percent(now);
             let least = a.limits.iter().map(left).min_by(f64::total_cmp);
             // 남은 사용량을 알려주지 않는 AI는 뺀다. Claude는 로그인하면 나오므로 자리를 남긴다.
@@ -645,7 +726,7 @@ impl App {
             g.ring(ring, level_color(pal, left.unwrap_or(100.0)), fill);
             let logo = Rect::from_center_size(ring.center(), Vec2::splat(12.0));
             match source {
-                Some(s) => icons::logo(painter, s, logo, 1.0 - hover),
+                Some(s) => icons::logo(painter, s.id(), logo, 1.0 - hover),
                 None => icons::paint(
                     painter,
                     logo.center(),
@@ -674,7 +755,7 @@ impl App {
         ui.add_space(MARGIN - 8.0);
         let top = ui.cursor().top();
         // 넘치는 내용은 창 아래쪽에서 서서히 흐려진다.
-        g.clip = (if self.scrolled { top } else { 0.0 }, MAX_HEIGHT - MARGIN + 6.0);
+        g.clip = (if self.scrolled { top } else { 0.0 }, self.max_height - MARGIN + 6.0);
         // 스크롤 막대가 카드를 가리지 않도록 오른쪽 여백까지 넓힌다.
         let mut area = ui.available_rect_before_wrap();
         let width = area.width();
@@ -685,7 +766,11 @@ impl App {
             let no = self.scene_no;
             let open = self.show_settings && !self.cfg.compact;
             reveal(ui, g, "settings", open, |ui, g| {
-                card(ui, g, "settings", false, |ui, g| self.settings(ui, g, &snap));
+                card(ui, g, "settings", false, |ui, g| self.settings(ui, g));
+            });
+            let choosing = self.show_connections && !self.cfg.compact;
+            reveal(ui, g, "connections", choosing, |ui, g| {
+                card(ui, g, "connections", false, |ui, g| self.connections(ui, g, &snap));
             });
             // 사라지는 동안에도 마지막 안내를 보여준다.
             if let Some(n) = &self.notice {
@@ -705,25 +790,35 @@ impl App {
                     text(ui, "지난 기록을 읽는 중입니다. 처음에는 조금 걸릴 수 있습니다.");
                 }
                 None => {}
-                Some(list) if list.is_empty() => {
-                    text(ui, "이 PC에서 Claude Code, ChatGPT(Codex), Gemini CLI, OpenCode의 기록을 찾지 못했습니다.");
-                }
                 Some(list) => {
-                    let shown: Vec<_> = list.iter().filter(|a| self.is_visible(a, &snap)).collect();
-                    if shown.is_empty() {
-                        text(ui, "모든 AI를 숨겼습니다. 설정에서 표시할 AI를 고르세요.");
-                    }
+                    let shown: Vec<_> = list.iter().filter(|a| self.is_visible(a.source)).collect();
                     for (i, a) in list.iter().enumerate() {
-                        // 숨기거나 다시 켜면 접히고 펼쳐진다.
-                        reveal(ui, g, a.source.id(), self.is_visible(a, &snap), |ui, g| {
-                            appear(ui, g, Id::unique((no, a.source.id())), i, |ui, g| match self.cfg.compact {
-                                true => self.agent_compact(ui, g, a, &snap, now),
-                                false => self.agent(ui, g, a, &snap, now),
+                        // 연결하거나 끊으면 펼쳐지고 접힌다.
+                        reveal(ui, g, a.source.id(), self.is_visible(a.source) && !choosing, |ui, g| {
+                            appear(ui, g, Id::unique((no, a.source.id())), i, |ui, g| {
+                                match self.cfg.compact {
+                                    true => self.agent_compact(ui, g, a, &snap, now),
+                                    false => self.agent(ui, g, a, &snap, now),
+                                }
                             });
                         });
                     }
-                    if shown.len() > 1 && !self.cfg.compact {
-                        appear(ui, g, Id::unique((no, "footer")), shown.len(), |ui, _| footer(ui, &shown));
+                    if !choosing {
+                        if shown.is_empty() {
+                            text(ui, "연결한 AI가 없습니다. 쓰고 있는 AI를 골라 연결하세요.");
+                        } else if shown.len() > 1 && !self.cfg.compact {
+                            appear(ui, g, Id::unique((no, "footer")), shown.len(), |ui, _| {
+                                footer(ui, &shown)
+                            });
+                        }
+                        // 작게 보기에서는 자리를 아끼려고 비어 있을 때만 보여준다.
+                        if shown.is_empty() || !self.cfg.compact {
+                            ui.vertical_centered(|ui| {
+                                if ui.button("AI 연결하기").clicked() {
+                                    self.open_connections();
+                                }
+                            });
+                        }
                     }
                 }
             }
@@ -951,7 +1046,7 @@ fn toggle(
                 ui.set_width(width);
                 ui.set_height(24.0);
                 if let Some(s) = agent {
-                    icons::agent(ui, s);
+                    icons::agent(ui, s.id());
                 }
                 ui.label(RichText::new(name).size(BODY));
                 ui.label(RichText::new(note).size(SMALL).color(pal.muted));
@@ -981,8 +1076,16 @@ fn toggle(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn no_limit_reason(s: Source) -> (&'static str, &'static str) {
-    match s {
+/// 지금은 폴더가 없어도 전에 읽어 둔 기록이 있는지
+fn has_history(snap: &Snapshot, s: Source) -> bool {
+    snap.agents.iter().flatten().any(|a| a.source == s && a.lifetime().total() > 0)
+}
+
+fn no_limit_reason(a: &AgentReport) -> (&'static str, &'static str) {
+    match a.source {
+        _ if a.lifetime().total() == 0 => {
+            ("아직 기록이 없습니다", "이 PC에서 한 번 사용하면 자동으로 나타납니다.")
+        }
         Source::ClaudeCode | Source::Cowork => (
             "한도는 Claude Code와 함께 씁니다",
             "Claude 구독 한도는 Code와 Cowork가 나눠 씁니다. 위쪽 Claude Code의 남은 사용량을 보세요.",
@@ -998,6 +1101,7 @@ fn no_limit_reason(s: Source) -> (&'static str, &'static str) {
             "남은 사용량은 제공되지 않음",
             "OpenCode는 연결한 AI 서비스마다 한도가 달라 따로 기록하지 않습니다.",
         ),
+        _ => ("쓴 토큰만 표시됩니다", "이 AI의 남은 사용량은 아직 확인할 수 없습니다."),
     }
 }
 

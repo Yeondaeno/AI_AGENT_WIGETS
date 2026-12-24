@@ -22,6 +22,7 @@ $config = "$env:LOCALAPPDATA\ai-usage-widget\config.json"
 
 $dir = "$HOME\.codex\sessions"
 New-Item -ItemType Directory -Force $dir | Out-Null
+"{}" | Set-Content "$HOME\.codex\auth.json"   # 로그인한 상태로 보이게
 $ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $u = '{"input_tokens":1234567,"cached_input_tokens":1000000,"output_tokens":4567}'
 $line = '{"timestamp":"' + $ts + '","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":' + $u + ',"last_token_usage":' + $u + '},"rate_limits":{"primary":{"used_percent":80,"window_minutes":300,"resets_at":4102444800}}}}'
@@ -43,10 +44,31 @@ function CornersClear {
   $dot = New-Object System.Drawing.Bitmap 1, 1
   $g = [System.Drawing.Graphics]::FromImage($dot)
   foreach ($x in ($r.L + 1), ($r.R - 2)) {
-    $g.CopyFromScreen($x, $r.T + 1, 0, 0, $dot.Size); $c = $dot.GetPixel(0, 0)
+    $g.CopyFromScreen($x, ($r.T + 1), 0, 0, $dot.Size); $c = $dot.GetPixel(0, 0)
     if ($c.R -gt 240 -and $c.G -gt 240 -and $c.B -gt 240) { return $false }
   }
   $true
+}
+# 흰 창 위에 겹쳤을 때 모서리 안쪽과 창 바로 바깥이 모두 흰색 그대로여야 한다.
+# (Windows가 네모난 그림자나 제목 표시줄 색의 선을 그리면 달라진다)
+function NothingAround($name) {
+  $white = New-Object System.Windows.Forms.Form
+  $white.FormBorderStyle = "None"; $white.BackColor = "White"; $white.WindowState = "Maximized"
+  $white.Show(); foreach ($i in 1..20) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $x = [int](($r.L + $r.R) / 2); $y = [int](($r.T + $r.B) / 2)
+  $img = New-Object System.Drawing.Bitmap ($r.R - $r.L + 40), ($r.B - $r.T + 40)
+  [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($r.L - 20, $r.T - 20, 0, 0, $img.Size)
+  $img.Save("$PWD\smoke\$name.png")
+  $white.Close()
+  $points = @(($r.L, $r.T), (($r.L + 1), ($r.T + 1)), (($r.R - 1), $r.T), (($r.R - 2), ($r.T + 1)), ($r.L, ($r.B - 1)), (($r.R - 1), ($r.B - 1)),
+    (($r.L - 2), $y), (($r.R + 1), $y), ($x, ($r.T - 2)), ($x, ($r.B + 1)))
+  $bad = $points | ForEach-Object {
+    $c = $img.GetPixel($_[0] - $r.L + 20, $_[1] - $r.T + 20)
+    if ($c.R -lt 254 -or $c.G -lt 254 -or $c.B -lt 254) { "($($_[0] - $r.L),$($_[1] - $r.T))=$($c.R),$($c.G),$($c.B)" }
+  }
+  if ($bad) { throw "실패: 창 둘레에 무언가 그려짐 ($name): $bad" }
+  Write-Host "OK    흰 창 위에서 창 둘레가 깨끗하다 ($name)"
 }
 # 창 오른쪽 위 모서리에서 n번째 버튼을 누른다. (1 = 닫기)
 function ClickButton($n) {
@@ -68,11 +90,11 @@ function Brightness {
   [System.Drawing.Graphics]::FromImage($dot).CopyFromScreen([int]($r.L + 6 * $s), [int]($r.T + 150 * $s), 0, 0, $dot.Size)
   $c = $dot.GetPixel(0, 0); ($c.R + $c.G + $c.B) / 3
 }
-# 설정의 '화면 테마'에서 고른다. (AI가 두 개일 때의 위치)
+# 설정의 '화면 테마'에서 고른다.
 function PickTheme($x, $want) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $s = [W]::GetDpiForWindow($h) / 96
-  ClickAt ([int]($r.L + $x * $s)) ([int]($r.T + 192 * $s))
+  ClickAt ([int]($r.L + $x * $s)) ([int]($r.T + 116 * $s))
   Check "테마를 $want(으)로 바꾼다" { (Get-Content $config -Raw | ConvertFrom-Json).theme -eq $want }
 }
 function Compact { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).compact }
@@ -97,14 +119,38 @@ foreach ($i in 1..2) {
   ClickButton 3; Check "자세히 보기로 돌아온다 ($i)" { -not (Compact) }
 }
 ClickButton 3; Start-Sleep 1; Shot "3-settings"; Check "크기를 바꿔도 모서리가 투명하다" { CornersClear }
-PickTheme 235 "light"; Check "라이트는 밝다" { (Brightness) -gt 150 }; Shot "6-light"
-PickTheme 283 "dark"; Check "다크는 어둡다" { (Brightness) -lt 110 }; Shot "7-dark"
-ClickButton 3
+PickTheme 231 "light"; Check "라이트는 밝다" { (Brightness) -gt 150 }; Shot "6-light"
+NothingAround "8-over-white-light"
+PickTheme 280 "dark"; Check "다크는 어둡다" { (Brightness) -lt 110 }; Shot "7-dark"
+NothingAround "9-over-white-dark"
+ClickButton 3; Start-Sleep 1
+
+# 아래쪽 'AI 연결하기'로 목록을 열고 Claude Code를 끊었다가 다시 연결한다.
+function ClickIn($x, $y) {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $s = [W]::GetDpiForWindow($h) / 96
+  ClickAt ([int]($r.L + $x * $s)) ([int]($r.T + $y * $s))
+}
+function Connected { @((Get-Content $config -Raw | ConvertFrom-Json).connected) -join "," }
+Check "처음에는 쓰고 있는 AI만 연결된다" { (Connected) -eq "claude,codex" }
+function Top { $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null; $r.T }
+$top = Top
+ClickIn 164 ((Size).H - 23); Check "연결 목록이 열린다" { (Size).H -gt 600 }
+Check "목록이 작업 표시줄 위까지만 온다" {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $r.B -le [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom -and $r.T -ge 0
+}
+Start-Sleep 1; ClickIn 287 168; Check "Claude Code 연결을 끊는다" { (Connected) -eq "codex" }
+Shot "10-connect"
+ClickIn 287 168; Check "Claude Code를 다시 연결한다" { (Connected) -eq "codex,claude" }
+ClickIn 284 76; Check "연결 목록이 닫힌다" { (Size).H -lt 600 }
+Check "닫으면 원래 자리로 돌아온다" { [Math]::Abs((Top) - $top) -le 1 }
+Start-Sleep 1
 
 ClickButton 5; Check "아주 작게 바뀐다" { (Mini) -and (Size).H -lt 40 -and (Size).W -lt 180 }
 Start-Sleep 2; Shot "5-mini"
 $c = Size; ClickAt $c.X $c.Y
-Check "누르면 원래 크기로 돌아온다" { -not (Mini) -and (Size).H -gt 200 }
+Check "누르면 원래 크기로 돌아온다" { -not (Mini) -and (Size).H -gt 150 }
 Start-Sleep 1
 
 ClickButton 1; Check "닫으면 창이 숨는다" { -not (Shown) }
@@ -126,7 +172,7 @@ ClickButton 1; Check "또 숨는다" { -not (Shown) }
 Check "트레이 메뉴의 '위젯 열기'가 동작한다" { Shown }
 ClickButton 5; Check "다시 아주 작게 바뀐다" { Mini }
 [W]::PostMessage($tray, 0x111, [IntPtr]1001, [IntPtr]::Zero) | Out-Null
-Check "트레이 메뉴의 '크게 보기'가 동작한다" { -not (Mini) -and (Size).H -gt 200 }
+Check "트레이 메뉴의 '크게 보기'가 동작한다" { -not (Mini) -and (Size).H -gt 150 }
 Start-Sleep 1
 ClickButton 1; Check "종료 전에 숨는다" { -not (Shown) }
 foreach ($id in 1002, 1003) { [W]::PostMessage($tray, 0x111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null }

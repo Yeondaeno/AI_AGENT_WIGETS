@@ -28,6 +28,7 @@ ruzstd = "0.9.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 walkdir = "3.1.1"
+winit = { version = "0.30.13", default-features = false }
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [target."cfg(windows)".dependencies]

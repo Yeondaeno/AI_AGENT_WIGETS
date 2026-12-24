@@ -26,9 +26,11 @@ pub struct Config {
     pub theme: Theme,
     /// 유리가 비치는 정도(0~0.45)
     pub transparency: f32,
-    /// 화면에서 숨길 AI. `Source::id` 값
+    /// 연결한 AI의 `Source::id` 값. 아직 정하지 않았으면 None
+    pub connected: Option<Vec<String>>,
+    /// 예전 버전에서 숨겨 둔 AI. 연결할 AI를 처음 정할 때만 쓴다.
+    #[serde(skip_serializing)]
     pub hidden: Vec<String>,
-    pub hide_logged_out: bool,
     /// `claude -p /usage` 로 Claude의 남은 사용량을 주기적으로 확인할지 여부
     pub query_claude_usage: bool,
     pub claude_query_minutes: u64,
@@ -45,8 +47,8 @@ impl Default for Config {
             mini: false,
             theme: Theme::System,
             transparency: 0.12,
+            connected: None,
             hidden: Vec::new(),
-            hide_logged_out: false,
             query_claude_usage: true,
             claude_query_minutes: 5,
             scan_seconds: 30,
@@ -56,14 +58,16 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn is_hidden(&self, s: Source) -> bool {
-        self.hidden.iter().any(|h| h == s.id())
+    /// 연결한 AI만 기록을 읽고 화면에 보여준다. 정하기 전에는 모두 읽는다.
+    pub fn is_connected(&self, s: Source) -> bool {
+        self.connected.as_ref().is_none_or(|list| list.iter().any(|id| id == s.id()))
     }
 
-    pub fn set_hidden(&mut self, s: Source, hide: bool) {
-        self.hidden.retain(|h| h != s.id());
-        if hide {
-            self.hidden.push(s.id().into());
+    pub fn set_connected(&mut self, s: Source, on: bool) {
+        let list = self.connected.get_or_insert_default();
+        list.retain(|id| id != s.id());
+        if on {
+            list.push(s.id().into());
         }
     }
 

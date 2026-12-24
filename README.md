@@ -4,6 +4,8 @@
 
 <img src="docs/screenshot.png" width="328" alt="자세히 보기, 다크 테마(예시 데이터)"> <img src="docs/light.png" width="328" alt="자세히 보기, 라이트 테마(예시 데이터)">
 
+<img src="docs/connect.png" width="328" alt="연결할 AI 고르기(예시 데이터)">
+
 <img src="docs/donut.png" width="224" alt="도넛으로 작게 보기(예시 데이터)"> <img src="docs/mini.png" width="138" alt="아주 작게 보기(예시 데이터)">
 
 *예시 데이터로 찍은 화면입니다.*
@@ -31,9 +33,9 @@ cargo build --release
 - **작게 보기**에서는 남은 사용량이 도넛 그래프로 나옵니다. 도넛에 마우스를 올리면 초기화 시각이 보이고, 카드를 누르면 자세히 보기로 돌아갑니다.
 - **아주 작게 보기**에서는 AI마다 로고, 링, 퍼센트만 나옵니다. 5시간과 주간 한도 중 **더 적게 남은 쪽**을 보여줍니다. 끌면 옮겨지고, 누르면 원래 크기로 돌아옵니다. 트레이 아이콘을 오른쪽 클릭해 **크게 보기**를 눌러도 됩니다.
 - **닫기**를 눌러도 끝나지 않고 작업 표시줄 오른쪽 트레이에 남습니다. 트레이 아이콘을 누르거나 위젯을 다시 실행하면 창이 나타납니다. 아이콘이 안 보이면 `^`를 눌러 보세요. 완전히 끝내려면 트레이 아이콘을 오른쪽 클릭해 **종료**를 누릅니다.
-- **설정**에서 보고 싶은 AI만 고를 수 있습니다. `로그인 안 된 AI 숨기기`를 켜면 로그인하지 않은 것이 확실한 Claude Code, ChatGPT, Gemini CLI가 자동으로 숨습니다. 숨긴 동안에도 토큰은 계속 기록됩니다.
+- **AI 연결하기**를 누르면 연결할 수 있는 AI 목록이 나옵니다. 켠 AI만 기록을 읽고 화면에 보여줍니다. 처음 실행하면 이 PC에서 쓰고 있는 AI가 자동으로 연결됩니다. 연결을 끊어도 그때까지의 토큰 기록은 남습니다. 끊은 동안 쓴 만큼은 다시 연결할 때 읽지만, 그사이 원본이 지워졌다면 빠집니다.
 - 설정의 **화면 테마**에서 자동, 라이트, 다크 중 하나를 고릅니다. 자동은 Windows의 앱 모드를 따라갑니다.
-- 키보드로도 쓸 수 있습니다. `Tab`으로 옮기고 `Space`로 누르며, `Esc`는 설정을 닫습니다. 투명도는 좌우 화살표로 조절합니다.
+- 키보드로도 쓸 수 있습니다. `Tab`으로 옮기고 `Space`로 누르며, `Esc`는 설정과 연결 목록을 닫습니다. 투명도는 좌우 화살표로 조절합니다.
 - 설정의 **유리 투명도**로 바탕화면이 비치는 정도를 조절합니다. Windows 설정에서 `애니메이션 효과`를 끄면 위젯의 움직임도 꺼집니다.
 
 ## 무엇을 볼 수 있나
@@ -43,8 +45,17 @@ cargo build --release
 | Claude Code (CLI, 데스크톱 앱의 Code 탭, IDE) | O | O (구독 계정) |
 | Claude Cowork (데스크톱 앱) | O | Claude Code와 한도 공유 |
 | ChatGPT (Codex CLI, 데스크톱 앱, IDE) | O | O (구독 계정) |
-| Gemini CLI | O | X (CLI가 PC에 기록하지 않음) |
-| OpenCode | O | X (연결한 서비스마다 다름) |
+| Gemini CLI, OpenCode | O | X |
+| Grok (Grok Build CLI) | O (사용량 파일이 생긴 버전부터) | X |
+| Hermes Agent | O | X |
+| GitHub Copilot CLI | O | X |
+| Qwen Code, Kimi Code, Kilo Code | O | X |
+| Cline (CLI), Pi, OpenClaw | O | X |
+| Cursor | X | X |
+
+남은 사용량의 X는 지금은 위젯이 확인할 수 없다는 뜻입니다. **Cursor**는 토큰도 PC에 제대로 남기지 않아 연결할 수 없고, 목록에서 [Cursor 사용량 페이지](https://cursor.com/dashboard?tab=usage)로 가는 버튼만 있습니다.
+
+Hermes Agent는 대화별 합계만 남깁니다. 그래서 위젯을 설치하기 전의 대화는 마지막으로 쓴 날에 한꺼번에 더해집니다.
 
 claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 않아 셀 수 없습니다.
 
@@ -86,8 +97,7 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 | `mini` | `false` | 아주 작게 보기 |
 | `theme` | `"system"` | 화면 테마. `"system"`(Windows 설정), `"light"`, `"dark"` |
 | `transparency` | `0.12` | 유리가 비치는 정도(0~0.45) |
-| `hidden` | `[]` | 숨길 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode` |
-| `hide_logged_out` | `false` | 로그인 안 된 AI 숨기기 |
+| `connected` | 자동 | 연결한 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode`, `grok`, `hermes`, `copilot`, `qwen`, `kimi`, `kilo`, `cline`, `pi`, `openclaw` |
 | `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
 
 ## 터미널에서 보기
@@ -115,4 +125,4 @@ ai-usage-cli report --json
 
 ## 상표
 
-Claude, ChatGPT, Gemini, OpenCode의 이름과 로고는 각 회사의 상표이며 AI를 구분하는 용도로만 썼습니다. 이 프로그램은 각 회사가 만들거나 보증한 것이 아닙니다.
+Claude, ChatGPT, Gemini, Grok 등 화면에 나오는 AI의 이름과 로고는 각 회사의 상표이며 AI를 구분하는 용도로만 썼습니다. 이 프로그램은 각 회사가 만들거나 보증한 것이 아닙니다.
