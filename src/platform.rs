@@ -116,6 +116,11 @@ pub fn plain_frame(cc: &eframe::CreationContext<'_>) {
         DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         DwmSetWindowAttribute,
     };
+    // 테두리 없는 창의 그림자는 네모난 창 모양이라 둥근 모서리 틈이 채워진 것처럼 보이고,
+    // 창 맨 위에 제목 표시줄 색의 선도 남긴다. egui가 항상 켜므로 창을 만든 뒤에 끈다.
+    if let Some(window) = cc.winit_window() {
+        winit::platform::windows::WindowExtWindows::set_undecorated_shadow(&**window, false);
+    }
     let Ok(handle) = cc.window_handle() else { return };
     let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
     let settings =
