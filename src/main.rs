@@ -1,7 +1,9 @@
 //! 바탕화면 위젯.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod icons;
 mod platform;
+mod tray;
 mod ui;
 mod worker;
 
@@ -11,9 +13,10 @@ use eframe::egui;
 fn main() -> anyhow::Result<()> {
     let dir = paths::data_dir();
     std::fs::create_dir_all(&dir)?;
-    // 두 번 실행하면 조용히 종료한다. 잠금은 프로그램이 끝나면 자동으로 풀린다.
+    // 이미 떠 있으면 그 창을 보여주고 종료한다. 잠금은 프로그램이 끝나면 자동으로 풀린다.
     let lock = std::fs::File::create(dir.join("widget.lock"))?;
     if let Err(std::fs::TryLockError::WouldBlock) = lock.try_lock() {
+        tray::show_running_widget();
         return Ok(());
     }
 
@@ -21,7 +24,7 @@ fn main() -> anyhow::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("AI 사용량")
         .with_app_id("ai-usage-widget")
-        .with_inner_size([ui::WIDTH, 220.0])
+        .with_inner_size([ui::width(&cfg), 220.0])
         .with_decorations(false)
         .with_resizable(false)
         .with_icon(platform::icon());

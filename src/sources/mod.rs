@@ -22,6 +22,8 @@ pub struct AgentReport {
     pub limits: Vec<Limit>,
     /// 원본 로그는 지워졌지만 Claude의 통계 파일에 남아 있던 과거 사용량(추정치)
     pub recovered: Tokens,
+    /// 로그인하지 않은 것이 확실할 때만 true
+    pub logged_out: bool,
 }
 
 impl AgentReport {
@@ -64,9 +66,19 @@ pub fn report(store: &Store, cfg: &Config, now: i64) -> Result<Vec<AgentReport>>
             Source::ClaudeCode => claude::recovered(store, cfg)?,
             _ => Tokens::default(),
         };
-        out.push(AgentReport { source, usage: u.unwrap_or_default(), limits: l, recovered });
+        let logged_out = match source {
+            Source::Codex => codex::logged_out(cfg),
+            Source::Gemini => gemini::logged_out(cfg),
+            // Claude는 Claude Code에 직접 물어보고(claude_limits), OpenCode는 로그인 없이도 쓸 수 있다.
+            _ => false,
+        };
+        out.push(AgentReport { source, usage: u.unwrap_or_default(), limits: l, recovered, logged_out });
     }
     Ok(out)
+}
+
+fn env_set(names: &[&str]) -> bool {
+    names.iter().any(|n| std::env::var_os(n).is_some_and(|v| !v.is_empty()))
 }
 
 /// 파일 하나를 처리하고, 실패하면 오류 목록에 남긴다.

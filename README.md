@@ -2,7 +2,7 @@
 
 내 PC에서 쓰는 AI 코딩 에이전트의 **남은 사용량**과 **지금까지 쓴 토큰**을 바탕화면에 보여주는 작은 프로그램입니다. Rust로 만들었습니다.
 
-<img src="docs/screenshot.png" width="320" alt="위젯 화면(예시 데이터)">
+<img src="docs/screenshot.png" width="320" alt="자세히 보기(예시 데이터)"> <img src="docs/donut.png" width="196" alt="도넛으로 작게 보기(예시 데이터)">
 
 *예시 데이터로 찍은 화면입니다.*
 
@@ -25,7 +25,10 @@ cargo build --release
 - 빈 곳이나 카드를 끌면 창이 움직입니다. 위치는 기억됩니다.
 - 카드를 누르면 입력·출력·캐시·모델별 사용량이 펼쳐집니다.
 - 숫자에 마우스를 올리면 정확한 토큰 수가 나옵니다.
-- 위쪽 버튼: 새로고침, 항상 위에 표시, 설정(자동 실행·Claude 상태줄 연동), 최소화, 닫기
+- 위쪽 버튼: 새로고침, 항상 위에 표시, 도넛으로 작게 보기, 설정, 최소화, 닫기
+- **작게 보기**에서는 남은 사용량이 도넛 그래프로 나옵니다. 도넛에 마우스를 올리면 초기화 시각이 보이고, 카드를 누르면 자세히 보기로 돌아갑니다.
+- **닫기**를 눌러도 끝나지 않고 작업 표시줄 오른쪽 트레이에 남습니다. 트레이 아이콘을 누르거나 위젯을 다시 실행하면 창이 나타납니다. 아이콘이 안 보이면 `^`를 눌러 보세요. 완전히 끝내려면 트레이 아이콘을 오른쪽 클릭해 **종료**를 누릅니다.
+- **설정**에서 보고 싶은 AI만 고를 수 있습니다. `로그인 안 된 AI 숨기기`를 켜면 로그인하지 않은 것이 확실한 Claude Code, Codex, Gemini CLI가 자동으로 숨습니다. 숨긴 동안에도 토큰은 계속 기록됩니다.
 
 ## 무엇을 볼 수 있나
 
@@ -61,18 +64,21 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 ## 개인정보
 
 - 위젯은 인터넷에 접속하지 않습니다. `/usage` 확인은 설치된 Claude Code가 직접 합니다.
-- 로그인 토큰이나 API 키를 읽지 않습니다.
+- 로그인 토큰이나 API 키를 읽지 않습니다. 로그인 여부는 인증 파일이 있는지만 보거나 Claude Code에 물어서 확인합니다.
 - 대화 내용은 저장하지 않습니다. 시각, 모델 이름, 토큰 수만 보관합니다.
 
 ## 설정 파일
 
-`%LOCALAPPDATA%\ai-usage-widget\config.json` (핀 버튼을 한 번 누르면 만들어집니다. 고친 뒤 위젯을 다시 실행하세요.)
+`%LOCALAPPDATA%\ai-usage-widget\config.json` (설정을 한 번 바꾸면 만들어집니다. 고친 뒤 위젯을 다시 실행하세요.)
 
 | 항목 | 기본값 | 뜻 |
 | - | - | - |
 | `query_claude_usage` | `true` | Claude 남은 사용량 자동 확인 |
 | `claude_query_minutes` | `5` | 확인 간격(분) |
 | `scan_seconds` | `30` | 기록을 다시 읽는 간격(초) |
+| `compact` | `false` | 도넛으로 작게 보기 |
+| `hidden` | `[]` | 숨길 AI. `claude`, `cowork`, `codex`, `gemini`, `opencode` |
+| `hide_logged_out` | `false` | 로그인 안 된 AI 숨기기 |
 | `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
 
 ## 터미널에서 보기
@@ -90,6 +96,7 @@ ai-usage-cli report --json
 | `src/sources/` | 에이전트별 기록 읽기 |
 | `src/store.rs` | 읽은 기록을 보관하는 장부(SQLite) |
 | `src/claude_limits.rs`, `src/statusline.rs` | Claude 남은 사용량 |
-| `src/ui.rs`, `src/worker.rs`, `src/platform.rs` | 위젯 화면, 백그라운드 작업, 운영체제별 처리 |
+| `src/ui.rs`, `src/icons.rs` | 위젯 화면, 아이콘과 도넛 그래프 |
+| `src/worker.rs`, `src/tray.rs`, `src/platform.rs` | 백그라운드 작업, 트레이, 운영체제별 처리 |
 | `src/bin/ai-usage-cli.rs` | 터미널용 프로그램 |
 | `tests/scan.rs` | 가짜 기록으로 계산이 맞는지 확인하는 테스트 |

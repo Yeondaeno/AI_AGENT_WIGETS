@@ -2,9 +2,11 @@
 
 use ai_usage::claude_limits::{self, Problem};
 use ai_usage::config::Config;
+use ai_usage::model::Source;
 use ai_usage::sources::{self, AgentReport};
 use ai_usage::{paths, store::Store};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +27,7 @@ pub struct Worker {
     shared: Arc<Mutex<Snapshot>>,
     scan: Sender<()>,
     claude: Sender<()>,
+    claude_paused: Arc<AtomicBool>,
 }
 
 impl Worker {
@@ -32,15 +35,17 @@ impl Worker {
         let shared = Arc::new(Mutex::new(Snapshot { scanning: true, ..Default::default() }));
         let (scan, scan_rx) = mpsc::channel();
         let (claude, claude_rx) = mpsc::channel();
+        let claude_paused = Arc::new(AtomicBool::new(cfg.is_hidden(Source::ClaudeCode)));
         {
             let (cfg, ctx, shared) = (cfg.clone(), ctx.clone(), shared.clone());
             std::thread::spawn(move || scan_loop(cfg, ctx, shared, scan_rx));
         }
         {
-            let (cfg, scan, shared) = (cfg.clone(), scan.clone(), shared.clone());
-            std::thread::spawn(move || claude_loop(cfg, shared, claude_rx, scan));
+            let (cfg, scan, shared, paused) =
+                (cfg.clone(), scan.clone(), shared.clone(), claude_paused.clone());
+            std::thread::spawn(move || claude_loop(cfg, shared, claude_rx, scan, paused));
         }
-        Worker { shared, scan, claude }
+        Worker { shared, scan, claude, claude_paused }
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -50,6 +55,14 @@ impl Worker {
     pub fn refresh(&self) {
         let _ = self.scan.send(());
         let _ = self.claude.send(());
+    }
+
+    /// Claude를 화면에서 숨긴 동안에는 남은 사용량을 묻지 않는다.
+    pub fn pause_claude(&self, pause: bool) {
+        self.claude_paused.store(pause, Ordering::Relaxed);
+        if !pause {
+            let _ = self.claude.send(());
+        }
     }
 }
 
@@ -121,13 +134,25 @@ fn scan_loop(cfg: Config, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: 
     }
 }
 
-fn claude_loop(cfg: Config, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>, scan: Sender<()>) {
+fn claude_loop(
+    cfg: Config,
+    shared: Arc<Mutex<Snapshot>>,
+    rx: Receiver<()>,
+    scan: Sender<()>,
+    paused: Arc<AtomicBool>,
+) {
     if !cfg.query_claude_usage || paths::claude_dirs(&cfg).is_empty() {
         return;
     }
     let base = Duration::from_secs(cfg.claude_query_minutes.max(1) * 60);
     let mut delay = base;
     loop {
+        if paused.load(Ordering::Relaxed) {
+            if !wait(&rx, base) {
+                return;
+            }
+            continue;
+        }
         let result =
             open_store().map_err(|e| Problem::Failed(e.to_string())).and_then(|s| claude_limits::refresh(&s));
         let stop = result == Err(Problem::TooOld);
