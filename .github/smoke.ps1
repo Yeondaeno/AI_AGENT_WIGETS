@@ -70,7 +70,11 @@ function NothingAround($name) {
   $white.Close()
   $points = @(($r.L, $r.T), (($r.L + 1), ($r.T + 1)), (($r.R - 1), $r.T), (($r.R - 2), ($r.T + 1)), ($r.L, ($r.B - 1)), (($r.R - 1), ($r.B - 1)),
     (($r.L - 2), $y), (($r.R + 1), $y), ($x, ($r.T - 2)), ($x, ($r.B + 1)))
-  $bad = $points | ForEach-Object {
+  # 창이 화면 끝에 닿으면 그 바깥은 찍히지 않아 검게 나온다. 화면 안에 있는 점만 본다.
+  $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $seen = @($points | Where-Object { $screen.Contains([int]$_[0], [int]$_[1]) })
+  if ($seen.Count -lt 8) { throw "실패: 창이 화면 밖으로 나감 ($name): $($seen.Count)개 점만 보임" }
+  $bad = $seen | ForEach-Object {
     $c = $img.GetPixel($_[0] - $r.L + 20, $_[1] - $r.T + 20)
     if ($c.R -lt 254 -or $c.G -lt 254 -or $c.B -lt 254) { "($($_[0] - $r.L),$($_[1] - $r.T))=$($c.R),$($c.G),$($c.B)" }
   }
@@ -132,7 +136,7 @@ PickTheme 280 "dark"; Check "다크는 어둡다" { (Brightness) -lt 110 }; Shot
 NothingAround "9-over-white-dark"
 ClickButton 3; Start-Sleep 1
 
-# 아래쪽 'AI 연결하기'로 목록을 열고 Claude Code를 끊었다가 다시 연결한다.
+# 아래쪽 'AI 연결하기'로 목록을 열고 Claude를 끊었다가 다시 연결한다.
 function ClickIn($x, $y) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $s = [W]::GetDpiForWindow($h) / 96
@@ -147,9 +151,9 @@ Check "목록이 작업 표시줄 위까지만 온다" {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $r.B -le [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom -and $r.T -ge 0
 }
-Start-Sleep 1; ClickIn 287 168; Check "Claude Code 연결을 끊는다" { (Connected) -eq "codex" }
+Start-Sleep 1; ClickIn 287 168; Check "Claude 연결을 끊는다" { (Connected) -eq "codex" }
 Shot "10-connect"
-ClickIn 287 168; Check "Claude Code를 다시 연결한다" { (Connected) -eq "codex,claude" }
+ClickIn 287 168; Check "Claude를 다시 연결한다" { (Connected) -eq "codex,claude" }
 ClickIn 284 76; Check "연결 목록이 닫힌다" { (Size).H -lt 600 }
 Check "닫으면 원래 자리로 돌아온다" { [Math]::Abs((Top) - $top) -le 1 }
 Start-Sleep 1

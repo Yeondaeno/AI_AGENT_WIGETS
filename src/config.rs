@@ -57,15 +57,19 @@ impl Default for Config {
     }
 }
 
+fn same_card(id: &str, s: Source) -> bool {
+    Source::from_id(id).is_some_and(|o| o.card() == s.card())
+}
+
 impl Config {
     /// 연결한 AI만 기록을 읽고 화면에 보여준다. 정하기 전에는 모두 읽는다.
     pub fn is_connected(&self, s: Source) -> bool {
-        self.connected.as_ref().is_none_or(|list| list.iter().any(|id| id == s.id()))
+        self.connected.as_ref().is_none_or(|list| list.iter().any(|id| same_card(id, s)))
     }
 
     pub fn set_connected(&mut self, s: Source, on: bool) {
         let list = self.connected.get_or_insert_default();
-        list.retain(|id| id != s.id());
+        list.retain(|id| !same_card(id, s));
         if on {
             list.push(s.id().into());
         }

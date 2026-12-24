@@ -6,6 +6,7 @@ use crate::motion::{self, GENTLE, QUICK, SMOOTH, spring};
 use crate::theme::{self, Palette};
 use crate::tray::{Action, Tray};
 use crate::{place, platform, worker::Snapshot, worker::Worker};
+use ai_usage::account::AccountUsage;
 use ai_usage::claude_limits::Problem;
 use ai_usage::config::{Config, Theme};
 use ai_usage::model::{Limit, Source, Tokens};
@@ -348,8 +349,10 @@ impl App {
         });
         let hint = "연결한 AI만 화면에 나옵니다. 끊어도 지금까지 쌓인 토큰 기록은 남습니다.";
         ui.label(RichText::new(hint).size(SMALL).color(pal.muted));
-        let (here, absent): (Vec<_>, Vec<_>) =
-            Source::ALL.into_iter().partition(|s| snap.found.contains(s) || has_history(snap, *s));
+        let (here, absent): (Vec<_>, Vec<_>) = Source::ALL
+            .into_iter()
+            .filter(|s| s.card() == *s)
+            .partition(|s| snap.found.contains(s) || has_history(snap, *s));
         for (title, list) in [("이 PC에서 찾음", here), ("이 PC에서 찾지 못함", absent)] {
             if list.is_empty() {
                 continue;
@@ -394,7 +397,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(24.0);
             ui.label(RichText::new("AI 연결").size(BODY));
-            let count = Source::ALL.into_iter().filter(|s| self.is_visible(*s)).count();
+            let count = Source::ALL.into_iter().filter(|s| s.card() == *s && self.is_visible(*s)).count();
             ui.label(RichText::new(format!("{count}개")).size(SMALL).color(pal.muted));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("고르기").clicked() {
@@ -464,7 +467,7 @@ impl App {
             let name = ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
             match a.source {
                 Source::ClaudeCode => name.on_hover_text(
-                    "이 PC에서 쓴 Claude Code(CLI, 앱, IDE) 기록을 읽습니다.\n클라우드 세션과 claude.ai 채팅의 토큰은 PC에 기록이 없어 빠집니다.",
+                    "채팅, 클라우드 세션, Claude Code, Cowork가 함께 쓰는 한도입니다.",
                 ),
                 Source::Codex => name.on_hover_text(
                     "이 PC의 Codex(CLI, 앱, IDE) 기록을 읽습니다.\nChatGPT 웹이나 앱에서 나눈 대화의 토큰은 PC에 기록이 없어 빠집니다.",
@@ -492,15 +495,19 @@ impl App {
             ui.label(RichText::new(text).size(SMALL).color(pal.muted)).on_hover_text(why);
         }
         ui.add_space(8.0);
+        if let Some(u) = &a.account {
+            account_usage(ui, u);
+            ui.add_space(6.0);
+        }
+        if a.source == Source::ClaudeCode {
+            let why = "Claude Code와 Cowork가 이 PC에 남긴 기록입니다.\n채팅과 클라우드 세션은 토큰 수를 PC에 남기지 않아, 위의 전체 사용량(%)에만 들어갑니다.";
+            ui.label(RichText::new("이 PC에 기록된 토큰").size(SMALL).color(pal.muted)).on_hover_text(why);
+        }
         ui.columns(3, |c| {
             stat(&mut c[0], Icon::Sun, "오늘", a.usage.today);
             stat(&mut c[1], Icon::Calendar, "최근 7일", a.usage.week);
             stat(&mut c[2], Icon::Bars, "전체 누적", a.lifetime());
         });
-        if a.source == Source::ClaudeCode && a.usage.today.total() == 0 {
-            let why = "오늘 이 PC에 남은 기록이 없습니다. 클라우드 세션과 claude.ai 채팅은 남은 사용량(%)에만 반영됩니다.";
-            ui.label(RichText::new(why).size(SMALL).color(pal.muted));
-        }
         reveal(ui, g, "details", open, |ui, _| details(ui, a));
     }
 
@@ -518,8 +525,13 @@ impl App {
                 ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let today = format::tokens(a.usage.today.total());
-                    ui.label(RichText::new(today).size(SMALL).color(pal.muted)).on_hover_text("오늘 쓴 토큰");
+                    let (today, what) = match &a.account {
+                        Some(u) => {
+                            (format::percent_used(u.today), "오늘 Claude 전체에서 쓴 양 (주간 한도 기준)")
+                        }
+                        None => (format::tokens(a.usage.today.total()), "오늘 쓴 토큰"),
+                    };
+                    ui.label(RichText::new(today).size(SMALL).color(pal.muted)).on_hover_text(what);
                     icons::small(ui, Icon::Sun, pal.muted);
                 });
             });
@@ -1100,10 +1112,6 @@ fn no_limit_reason(a: &AgentReport) -> (&'static str, &'static str) {
         _ if a.lifetime().total() == 0 => {
             ("아직 기록이 없습니다", "이 PC에서 한 번 사용하면 자동으로 나타납니다.")
         }
-        Source::ClaudeCode | Source::Cowork => (
-            "한도는 Claude Code와 함께 씁니다",
-            "Claude 구독 한도는 Code와 Cowork가 나눠 씁니다. 위쪽 Claude Code의 남은 사용량을 보세요.",
-        ),
         Source::Codex => {
             ("남은 사용량 기록 없음", "ChatGPT 구독으로 로그인해 Codex를 한 번 사용하면 표시됩니다.")
         }
@@ -1191,7 +1199,35 @@ fn limit_row(ui: &mut Ui, g: &mut Scene, id: Id, l: &Limit, now: i64) {
     g.bar(r, color, spring(ui.ctx(), id, 0.0, left as f32 / 100.0, GENTLE), true);
 }
 
+/// 채팅과 클라우드까지 합친 Claude 전체 사용량
+fn account_usage(ui: &mut Ui, u: &AccountUsage) {
+    let pal = theme::colors(ui);
+    ui.label(RichText::new("Claude 전체 사용량 (주간 한도 기준)").size(SMALL).color(pal.muted)).on_hover_text(
+        "채팅, 클라우드 세션, Claude Code, Cowork를 모두 합친 양입니다.\n주간 한도를 100%로 보고, 사용률이 늘어난 만큼 더합니다.",
+    );
+    let since = u.today_since.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|t| {
+        let t = t.with_timezone(&chrono::Local).format("%H:%M");
+        format!("오늘은 처음 확인한 {t}부터 셉니다.")
+    });
+    ui.columns(3, |c| {
+        let r = stat_text(&mut c[0], Icon::Sun, "오늘", format::percent_used(u.today));
+        if let Some(since) = &since {
+            r.on_hover_text(since);
+        }
+        stat_text(&mut c[1], Icon::Calendar, "최근 7일", format::percent_used(u.week));
+    });
+    if let Some(since) = since {
+        ui.label(RichText::new(since).size(SMALL).color(pal.muted));
+    }
+}
+
 fn stat(ui: &mut Ui, icon: Icon, name: &str, t: Tokens) {
+    let total = motion::count(ui.ctx(), ui.scope_id().with(name), t.total());
+    stat_text(ui, icon, name, format::tokens(total))
+        .on_hover_text(format!("{} 토큰", format::commas(t.total())));
+}
+
+fn stat_text(ui: &mut Ui, icon: Icon, name: &str, value: String) -> Response {
     let pal = theme::colors(ui);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -1200,10 +1236,9 @@ fn stat(ui: &mut Ui, icon: Icon, name: &str, t: Tokens) {
             icons::small(ui, icon, pal.muted);
             ui.label(RichText::new(name).size(SMALL).color(pal.muted));
         });
-        let total = motion::count(ui.ctx(), ui.scope_id().with(name), t.total());
-        ui.label(RichText::new(format::tokens(total)).size(BODY).family(bold()))
-            .on_hover_text(format!("{} 토큰", format::commas(t.total())));
-    });
+        ui.label(RichText::new(value).size(BODY).family(bold()))
+    })
+    .inner
 }
 
 fn row(ui: &mut Ui, name: &str, value: u64) {
@@ -1242,6 +1277,9 @@ fn details(ui: &mut Ui, a: &AgentReport) {
     if a.recovered.total() > 0 || a.usage.first_ts.is_some() {
         line(ui);
     }
+    if a.cowork.total() > 0 {
+        row(ui, "이 중 Cowork", a.cowork.total());
+    }
     if a.recovered.total() > 0 {
         row(ui, "삭제된 로그 (추정)", a.recovered.total());
     }
@@ -1260,7 +1298,7 @@ fn footer(ui: &mut Ui, list: &[&AgentReport]) {
     }
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        ui.label(RichText::new("합계").size(SMALL).color(pal.muted));
+        ui.label(RichText::new("토큰 합계").size(SMALL).color(pal.muted));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(12.0);
             let count = |name: &str, t: Tokens| {

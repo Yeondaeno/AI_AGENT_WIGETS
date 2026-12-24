@@ -1,9 +1,9 @@
 //! 실제 폴더 구조를 임시 홈에 만들어 전체 과정을 확인한다.
 
 use ai_usage::config::Config;
-use ai_usage::model::{Source, Tokens};
+use ai_usage::model::{Limit, Source, Tokens};
 use ai_usage::sources::{self, AgentReport};
-use ai_usage::store::Store;
+use ai_usage::store::{Periods, Store};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -62,6 +62,11 @@ impl Env {
         let errors = sources::scan(&self.store, &self.cfg);
         assert!(errors.is_empty(), "{errors:?}");
         sources::report(&self.store, &self.cfg, chrono::Utc::now().timestamp()).unwrap()
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        let db = rusqlite::Connection::open(self.dir.path().join("data/usage.db")).unwrap();
+        db.query_row(sql, [], |r| r.get(0)).unwrap()
     }
 
     fn get(&self, s: Source) -> AgentReport {
@@ -169,13 +174,20 @@ fn claude_rereads_a_rewritten_transcript() {
 }
 
 #[test]
-fn cowork_sessions_are_separate() {
+fn cowork_joins_the_claude_card() {
     let e = Env::new();
     e.write(
         "AppData/Roaming/Claude/local-agent-mode-sessions/o/u/s/.claude/projects/p/x.jsonl",
         &claude("c", "2026-01-01T00:00:00Z", 5),
     );
-    assert_eq!(e.get(Source::Cowork).usage.all.output, 5);
+    e.write(".claude/projects/p/y.jsonl", &claude("d", "2026-01-02T00:00:00Z", 7));
+    let c = e.get(Source::ClaudeCode);
+    assert_eq!((c.usage.all.output, c.cowork.output, c.usage.models.len()), (12, 5, 1));
+    // 예전에 Cowork만 연결해 둔 설정도 그대로 통한다.
+    let mut cfg = Config { connected: Some(vec!["cowork".into()]), ..Default::default() };
+    assert!(cfg.is_connected(Source::ClaudeCode));
+    cfg.set_connected(Source::ClaudeCode, false);
+    assert_eq!(cfg.connected, Some(vec![]));
 }
 
 fn meta(id: &str, parent: Option<&str>) -> String {
@@ -500,4 +512,32 @@ fn only_connected_agents_are_read_and_shown() {
     assert_eq!(e.get(Source::ClaudeCode).usage.all.output, 12);
     e.cfg.set_connected(Source::ClaudeCode, false);
     assert!(e.scan().iter().all(|a| a.source != Source::ClaudeCode));
+}
+
+/// 사용률을 확인할 때마다 저장하면 오늘과 최근 7일에 쓴 양이 나온다.
+#[test]
+fn account_usage_comes_from_the_weekly_limit() {
+    let e = Env::new();
+    let today = Periods::local_now().today;
+    let put = |ts: i64, used: f64| {
+        let limit = |id: &str, used| Limit {
+            id: id.into(),
+            label: id.into(),
+            used_percent: used,
+            resets_at: Some(today + 3 * 86400),
+            observed_at: ts,
+        };
+        let list = [limit("five_hour", 99.0), limit("seven_day", used)];
+        e.store.set_limits(Source::ClaudeCode, "", &list).unwrap();
+    };
+    assert_eq!(e.store.account_usage(Source::ClaudeCode, Periods::local_now()).unwrap(), None);
+    // 5분마다 같은 값이 와도 처음과 마지막만 남아 기록이 불어나지 않는다.
+    (0..300).for_each(|i| put(today - 90_000 + i * 300, 20.0));
+    put(today - 100_000, 1.0); // 늦게 도착한 옛 값
+    put(today + 60, 23.0);
+    let rows: i64 = e.count("SELECT COUNT(*) FROM limit_log");
+    assert_eq!(rows, 3);
+    let u = e.store.account_usage(Source::ClaudeCode, Periods::local_now()).unwrap().unwrap();
+    assert_eq!((u.week, u.today_since), (23.0, None));
+    assert!(u.today > 0.0 && u.today <= 3.0);
 }
