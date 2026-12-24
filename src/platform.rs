@@ -134,6 +134,36 @@ pub fn plain_frame(cc: &eframe::CreationContext<'_>) {
 #[cfg(not(windows))]
 pub fn plain_frame(_: &eframe::CreationContext<'_>) {}
 
+/// 창이 있는 모니터에서 작업 표시줄을 뺀 영역(실제 픽셀)
+#[cfg(windows)]
+pub fn work_area(window: &winit::window::Window) -> Option<egui::Rect> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let RawWindowHandle::Win32(h) = window.window_handle().ok()?.as_raw() else { return None };
+    // 안전성: hwnd는 이 프로그램의 유효한 창이고, info는 크기를 채운 지역 변수다.
+    let r = unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(h.hwnd.get() as _, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        info.rcWork
+    };
+    let at = |x: i32, y: i32| egui::pos2(x as f32, y as f32);
+    Some(egui::Rect::from_min_max(at(r.left, r.top), at(r.right, r.bottom)))
+}
+
+#[cfg(not(windows))]
+pub fn work_area(window: &winit::window::Window) -> Option<egui::Rect> {
+    let m = window.current_monitor()?;
+    let (pos, size) = (m.position(), m.size());
+    let size = egui::vec2(size.width as f32, size.height as f32);
+    Some(egui::Rect::from_min_size(egui::pos2(pos.x as f32, pos.y as f32), size))
+}
+
 /// 창 뒤에 Windows가 깔아 두는 화면을 투명하게 지운다. 숨겼다 다시 열거나 크기를 바꾸면
 /// 이 화면이 흰색으로 남아 유리 너머로 비친다.
 #[cfg(windows)]

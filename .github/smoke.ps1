@@ -133,11 +133,18 @@ function ClickIn($x, $y) {
 }
 function Connected { @((Get-Content $config -Raw | ConvertFrom-Json).connected) -join "," }
 Check "처음에는 쓰고 있는 AI만 연결된다" { (Connected) -eq "claude,codex" }
+function Top { $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null; $r.T }
+$top = Top
 ClickIn 164 ((Size).H - 23); Check "연결 목록이 열린다" { (Size).H -gt 600 }
+Check "목록이 작업 표시줄 위까지만 온다" {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $r.B -le [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom -and $r.T -ge 0
+}
 Start-Sleep 1; ClickIn 287 168; Check "Claude Code 연결을 끊는다" { (Connected) -eq "codex" }
 Shot "10-connect"
 ClickIn 287 168; Check "Claude Code를 다시 연결한다" { (Connected) -eq "codex,claude" }
 ClickIn 284 76; Check "연결 목록이 닫힌다" { (Size).H -lt 600 }
+Check "닫으면 원래 자리로 돌아온다" { [Math]::Abs((Top) - $top) -le 1 }
 Start-Sleep 1
 
 ClickButton 5; Check "아주 작게 바뀐다" { (Mini) -and (Size).H -lt 40 -and (Size).W -lt 180 }

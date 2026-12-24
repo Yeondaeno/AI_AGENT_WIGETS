@@ -58,6 +58,10 @@ pub struct App {
     last_notice: String,
     /// 마지막으로 요청한 창 크기
     size: Vec2,
+    /// 화면 아래로 넘치지 않게 위로 올렸다면 (지금 높이, 원래 높이)
+    lifted: Option<(f32, f32)>,
+    /// 내용이 이보다 길면 스크롤한다.
+    max_height: f32,
     /// 트레이 아이콘을 만들지 못하면 None. 이때는 닫기 버튼이 프로그램을 끝낸다.
     tray: Option<Tray>,
     quitting: bool,
@@ -101,6 +105,8 @@ impl App {
             notice: warning,
             last_notice: String::new(),
             size: Vec2::ZERO,
+            lifted: None,
+            max_height: MAX_HEIGHT,
             logo: icons::texture(ctx, "app", &platform::icon()),
             scene_no: 0,
             leaving: None,
@@ -553,26 +559,37 @@ impl App {
 
 impl App {
     /// 창 크기를 바꾼다. 화면 오른쪽이나 아래쪽에 둔 창은 그쪽 가장자리를 고정해 화면 밖으로 나가지 않게 한다.
+    /// 높이만 늘어 화면 아래로 넘칠 때는 잠시 위로 올렸다가, 줄어들면 원래 자리로 되돌린다.
     fn resize(&mut self, ctx: &egui::Context, frame: &eframe::Frame, want: Vec2) {
         let old = std::mem::replace(&mut self.size, want);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(want));
-        if old.x == want.x || old == Vec2::ZERO {
+        if old == Vec2::ZERO {
             return;
         }
         let Some(w) = frame.winit_window() else { return };
-        let (Some(m), Ok(pos)) = (w.current_monitor(), w.outer_position()) else { return };
+        let (Some(area), Ok(pos)) = (platform::work_area(w), w.outer_position()) else { return };
         let scale = ctx.pixels_per_point();
-        let axis = |pos: i32, old: f32, new: f32, start: i32, length: u32| {
-            let (pos, start, length) = (pos as f32 / scale, start as f32 / scale, length as f32 / scale);
-            let far_side = pos + old / 2.0 > start + length / 2.0;
-            let pos = if far_side { pos + old - new } else { pos };
-            pos.min(start + length - new).max(start)
+        let (area, pos) = (area / scale, pos2(pos.x as f32, pos.y as f32) / scale);
+        let fit = |pos: f32, new: f32, start: f32, end: f32| pos.min(end - new).max(start);
+        let to = if old.x == want.x {
+            let home = self.lifted.filter(|(now, _)| (now - pos.y).abs() < 2.0).map_or(pos.y, |l| l.1);
+            let y = fit(home, want.y, area.top(), area.bottom());
+            self.lifted = (y != home).then_some((y, home));
+            pos2(pos.x, y)
+        } else {
+            self.lifted = None;
+            let axis = |pos: f32, old: f32, new: f32, start: f32, end: f32| {
+                let far_side = pos + old / 2.0 > (start + end) / 2.0;
+                fit(if far_side { pos + old - new } else { pos }, new, start, end)
+            };
+            pos2(
+                axis(pos.x, old.x, want.x, area.left(), area.right()),
+                axis(pos.y, old.y, want.y, area.top(), area.bottom()),
+            )
         };
-        let (mp, ms) = (m.position(), m.size());
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
-            axis(pos.x, old.x, want.x, mp.x, ms.width),
-            axis(pos.y, old.y, want.y, mp.y, ms.height),
-        )));
+        if to != pos {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+        }
     }
 }
 
@@ -631,10 +648,13 @@ impl eframe::App for App {
         let mut g = Scene::default();
         g.alpha = fade;
         let glass = ui.painter().add(Shape::Noop); // 유리는 맨 아래에 그리지만 모양은 마지막에 정해진다
+        let screen = frame.winit_window().and_then(|w| platform::work_area(w));
+        self.max_height =
+            screen.map_or(MAX_HEIGHT, |r| (r.height() / ctx.pixels_per_point()).min(MAX_HEIGHT));
         // 창 크기가 바뀌는 중에도 배치가 흔들리지 않도록 창과 상관없는 크기로 배치한다.
         let area = Rect::from_min_size(
             pos2(MARGIN, MARGIN),
-            vec2(width(&self.cfg) - 2.0 * MARGIN, MAX_HEIGHT - 2.0 * MARGIN),
+            vec2(width(&self.cfg) - 2.0 * MARGIN, self.max_height - 2.0 * MARGIN),
         );
         let natural = ui
             .scope_builder(UiBuilder::new().max_rect(area), |ui| {
@@ -647,9 +667,9 @@ impl eframe::App for App {
             .inner;
 
         // 내용이 늘어날 때는 창을 먼저 키우고, 줄어들 때는 유리가 다 줄어든 뒤 창을 줄인다.
-        let target = (natural.y + g.growing).ceil().min(MAX_HEIGHT);
+        let target = (natural.y + g.growing).ceil().min(self.max_height);
         let id = Id::unique(("body", self.scene_no));
-        let height = spring(&ctx, id, natural.y, natural.y, SMOOTH).max(natural.y).min(MAX_HEIGHT);
+        let height = spring(&ctx, id, natural.y, natural.y, SMOOTH).max(natural.y).min(self.max_height);
         let settled = (height - target).abs() < 1.0;
         let want = vec2(natural.x.ceil(), target);
         if want.x != self.size.x || want.y > self.size.y + 1.0 || (settled && want.y < self.size.y - 1.0) {
@@ -735,7 +755,7 @@ impl App {
         ui.add_space(MARGIN - 8.0);
         let top = ui.cursor().top();
         // 넘치는 내용은 창 아래쪽에서 서서히 흐려진다.
-        g.clip = (if self.scrolled { top } else { 0.0 }, MAX_HEIGHT - MARGIN + 6.0);
+        g.clip = (if self.scrolled { top } else { 0.0 }, self.max_height - MARGIN + 6.0);
         // 스크롤 막대가 카드를 가리지 않도록 오른쪽 여백까지 넓힌다.
         let mut area = ui.available_rect_before_wrap();
         let width = area.width();
