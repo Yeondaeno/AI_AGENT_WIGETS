@@ -29,7 +29,7 @@ impl Default for Config {
         Config {
             always_on_top: true,
             compact: false,
-            transparency: 0.18,
+            transparency: 0.12,
             hidden: Vec::new(),
             hide_logged_out: false,
             query_claude_usage: true,

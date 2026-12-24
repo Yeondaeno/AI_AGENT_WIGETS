@@ -11,7 +11,7 @@ struct Item {
 struct Scene {
     size: vec2f,
     scale: f32,
-    phase: f32,
+    pad0: f32,
     pointer: vec2f,
     pointer_glow: f32,
     opacity: f32,
@@ -30,6 +30,7 @@ const PILL = 1.0;
 const BAR = 2.0;
 const RING = 3.0;
 const LIGHT = vec2f(-0.55, -0.835); // 빛이 오는 방향
+const LIGHT_COLOR = vec3f(0.80, 0.88, 1.0);
 const TAU = 6.2831853;
 
 @vertex
@@ -58,27 +59,18 @@ fn cover(d: f32) -> f32 {
     return clamp(0.5 - d * u.scale, 0.0, 1.0);
 }
 
-fn blob(p: vec2f, c: vec2f, r: f32) -> f32 {
-    let d = (p - c) / r;
-    return exp(-dot(d, d));
+// 마우스 가까이에서 유리가 조금 밝아진다.
+fn near_pointer(p: vec2f) -> f32 {
+    let d = p - u.pointer;
+    return exp(-dot(d, d) / 7000.0) * u.pointer_glow;
 }
 
-// 유리 뒤에서 천천히 흐르는 빛
-fn backdrop(p0: vec2f) -> vec3f {
-    let t = u.phase;
-    let s = u.size;
-    let p = p0 + 16.0 * sin(p0.yx * 0.021 + vec2f(t * 0.7, t * 0.55 + 1.3));
-    var c = mix(vec3f(0.095, 0.155, 0.285), vec3f(0.035, 0.06, 0.135), clamp(p0.y / s.y, 0.0, 1.0));
-    c += vec3f(0.05, 0.50, 0.36) * blob(p, vec2f(s.x * (0.10 + 0.08 * sin(t * 0.43)), s.y * (0.30 + 0.09 * cos(t * 0.37))), 120.0);
-    c += vec3f(0.02, 0.32, 0.78) * blob(p, vec2f(s.x * (0.95 + 0.08 * cos(t * 0.39)), s.y * (0.52 + 0.12 * sin(t * 0.31))), 135.0);
-    c += vec3f(0.28, 0.16, 0.62) * blob(p, vec2f(s.x * (0.25 + 0.10 * cos(t * 0.29)), s.y * (0.98 + 0.05 * sin(t * 0.41))), 115.0);
-    c += vec3f(0.10, 0.42, 0.60) * blob(p, vec2f(s.x * (0.72 + 0.10 * sin(t * 0.33)), s.y * 0.02), 90.0);
-    // 물결에 모인 빛줄기
-    let wave = sin(dot(p, vec2f(0.026, 0.034)) + 1.8 * sin(p.x * 0.017 - t * 0.5) + t * 0.6);
-    c += vec3f(0.35, 0.62, 0.85) * pow(0.5 + 0.5 * wave, 10.0) * 0.16;
-    let d = distance(p0, u.pointer);
-    c += vec3f(0.22, 0.42, 0.62) * exp(-d * d / 5200.0) * u.pointer_glow * 0.55;
-    return c;
+// 유리판 뒤의 어두운 면. 비스듬한 빛 한 줄이 가장자리에서 휘어 보인다.
+fn backdrop(p: vec2f) -> vec3f {
+    let y = clamp(p.y / u.size.y, 0.0, 1.0);
+    let base = mix(vec3f(0.098, 0.115, 0.158), vec3f(0.052, 0.062, 0.092), y);
+    let band = pow(0.5 + 0.5 * sin(dot(p, vec2f(0.0125, 0.0105)) - 0.9), 6.0);
+    return base + vec3f(0.62, 0.74, 0.92) * (0.15 * band * (1.0 - 0.6 * y) + 0.06 * near_pointer(p));
 }
 
 // 유리 가장자리의 반사광: 빛을 받는 쪽과 그 반대쪽이 밝다.
@@ -96,20 +88,15 @@ fn glass_card(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let hover = it.param.w;
     let d = box_distance(q, half, r);
     let a = cover(d) * it.color.a;
-    let shade = box_distance(q - vec2f(0.0, 5.0), half, r);
-    var c = under * (1.0 - 0.34 * exp(-max(shade, 0.0) / 9.0) * (1.0 - a) * it.color.a);
-    if (a <= 0.0) { return c; }
+    if (a <= 0.0) { return under; }
 
-    // 두꺼운 가장자리가 뒤쪽 빛을 휘게 한다. 색마다 휘는 정도가 조금씩 다르다.
+    // 두꺼운 가장자리가 뒤쪽 빛을 휘게 한다.
     let n = box_normal(q, half, r);
-    let edge = 1.0 - clamp(-d / 15.0, 0.0, 1.0);
-    let bend = n * edge * edge * 46.0;
-    let seen = vec3f(backdrop(p - bend).r, backdrop(p - bend * 1.12).g, backdrop(p - bend * 1.25).b);
-    var g = mix(seen * 1.12, vec3f(0.075, 0.11, 0.19), 0.50);
-    g += it.color.rgb * 0.13 * blob(q, vec2f(-half.x + 18.0, -half.y + 14.0), 74.0);
-    g += vec3f(0.75, 0.88, 1.0) * (0.040 + 0.022 * hover + 0.075 * exp(-(q.y + half.y) / 13.0));
-    g += vec3f(0.85, 0.94, 1.0) * (rim(d, n, 1.3) * (0.85 + 0.4 * hover) + rim(d, n, 7.0) * 0.16);
-    return mix(c, g, a);
+    let edge = 1.0 - clamp(-d / 14.0, 0.0, 1.0);
+    var g = backdrop(p - n * edge * edge * 60.0) * 0.9;
+    g += LIGHT_COLOR * (0.050 + 0.022 * hover);
+    g += LIGHT_COLOR * (rim(d, n, 0.8) * (0.72 + 0.7 * near_pointer(p)) + rim(d, n, 6.0) * 0.10);
+    return mix(under, g, a);
 }
 
 fn pill(under: vec3f, p: vec2f, it: Item) -> vec3f {
@@ -117,29 +104,34 @@ fn pill(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let d = box_distance(q, it.rect.zw, it.param.x);
     let n = box_normal(q, it.rect.zw, it.param.x);
     let a = cover(d) * it.color.a;
-    let lit = it.color.rgb * (1.0 + 0.35 * exp(-(q.y + it.rect.w) / 5.0));
-    let c = mix(under, lit, a * it.param.z);
-    return c + vec3f(0.85, 0.94, 1.0) * rim(d, n, 1.2) * a * 0.75;
+    return mix(under, it.color.rgb, a * it.param.z) + LIGHT_COLOR * rim(d, n, 0.8) * a * 0.5;
 }
 
-// 색 있는 액체가 든 유리관. 끝으로 갈수록 진해진다.
-fn liquid(base: vec3f, along: f32, across: f32) -> vec3f {
-    let c = mix(base * 1.12 + 0.06, base * vec3f(0.62, 0.86, 1.04), along);
-    return c + 0.34 * exp(-pow((across + 0.42) / 0.24, 2.0)) * vec3f(0.9, 1.0, 1.0);
+// 게이지의 빈 부분
+fn trough(under: vec3f, a: f32) -> vec3f {
+    return mix(under, under * 0.45 + LIGHT_COLOR * 0.045, a);
+}
+
+// 4등분 눈금. 채워진 곳은 어둡게, 빈 곳은 밝게 새긴다.
+fn tick(c: vec3f, on: f32, filled: f32) -> vec3f {
+    return mix(c, mix(c + LIGHT_COLOR * 0.20, c * 0.55, filled), on);
 }
 
 fn bar(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let q = p - it.rect.xy;
     let half = it.rect.zw;
-    let d = box_distance(q, half, half.y);
-    var c = mix(under, under * 0.42 + vec3f(0.01, 0.02, 0.04), cover(d) * it.color.a);
-    c += vec3f(0.8, 0.9, 1.0) * 0.10 * cover(abs(d) - 0.4) * step(0.0, q.y) * it.color.a;
-    if (it.param.z <= 0.0) { return c; }
-    let w = max(half.x * it.param.z, half.y);
-    let f = box_distance(q + vec2f(half.x - w, 0.0), vec2f(w, half.y), half.y);
-    c += it.color.rgb * 0.30 * exp(-max(f, 0.0) / 4.5) * it.color.a * (1.0 - cover(f));
-    let along = clamp((q.x + half.x) / (2.0 * w), 0.0, 1.0);
-    return mix(c, liquid(it.color.rgb, along, q.y / half.y), cover(f) * it.color.a);
+    let inside = cover(box_distance(q, half, half.y)) * it.color.a;
+    var c = trough(under, inside);
+    var filled = 0.0;
+    if (it.param.z > 0.0) {
+        let w = max(half.x * it.param.z, half.y);
+        filled = cover(box_distance(q + vec2f(half.x - w, 0.0), vec2f(w, half.y), half.y)) * it.color.a;
+        let light = 1.08 - 0.12 * (q.y / half.y);
+        c = mix(c, it.color.rgb * light, filled);
+    }
+    let quarter = half.x * 0.5;
+    let away = min(abs(q.x), abs(abs(q.x) - quarter));
+    return tick(c, it.param.x * clamp(1.0 - away * u.scale / max(u.scale * 0.5, 0.75), 0.0, 1.0) * inside, filled);
 }
 
 fn ring(under: vec3f, p: vec2f, it: Item) -> vec3f {
@@ -148,21 +140,24 @@ fn ring(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let radius = it.rect.z - thick;
     let r = length(q);
     let d = abs(r - radius) - thick;
-    var c = mix(under, under * 0.42 + vec3f(0.01, 0.02, 0.04), cover(d) * it.color.a);
+    let inside = cover(d) * it.color.a;
+    var c = trough(under, inside);
     let value = it.param.z;
-    if (value <= 0.0) { return c; }
-    let turn = fract(atan2(q.x, -q.y) / TAU + 1.0);
-    var f = d;
-    if (value < 0.999 && turn > value) {
-        let end = value * TAU;
-        let tip = vec2f(sin(end), -cos(end)) * radius;
-        f = min(distance(q, tip), distance(q, vec2f(0.0, -radius))) - thick;
+    var filled = 0.0;
+    if (value > 0.0) {
+        let turn = fract(atan2(q.x, -q.y) / TAU + 1.0);
+        var f = d;
+        if (value < 0.999 && turn > value) {
+            let end = value * TAU;
+            let tip = vec2f(sin(end), -cos(end)) * radius;
+            f = min(distance(q, tip), distance(q, vec2f(0.0, -radius))) - thick;
+        }
+        filled = cover(f) * it.color.a;
+        c = mix(c, it.color.rgb * (1.04 - 0.08 * q.y / it.rect.z), filled);
     }
-    c += it.color.rgb * 0.34 * exp(-max(f, 0.0) / 5.0) * it.color.a * (1.0 - cover(f));
-    // 시작점 바로 왼쪽은 둥근 끝부분이므로 시작 색을 쓴다.
-    let along = select(turn / value, 0.0, turn > 0.5 + value * 0.5);
-    let light = (radius - r) / thick * dot(normalize(q + 0.0001), -LIGHT);
-    return mix(c, liquid(it.color.rgb, clamp(along, 0.0, 1.0), light), cover(f) * it.color.a);
+    // 시작점(위쪽)을 뺀 세 곳에 새긴다.
+    let away = min(abs(q.x) + step(q.y, 0.0) * 1e3, abs(q.y));
+    return tick(c, clamp(1.0 - away * u.scale / max(u.scale * 0.5, 0.75), 0.0, 1.0) * inside, filled);
 }
 
 @fragment
@@ -176,7 +171,7 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let bn = box_normal(bq, u.body.zw, u.body_radius);
     let edge = 1.0 - clamp(-bd / 20.0, 0.0, 1.0);
     var c = backdrop(p - bn * edge * edge * 50.0);
-    c += vec3f(0.85, 0.94, 1.0) * (rim(bd, bn, 1.3) * 0.9 + rim(bd, bn, 9.0) * 0.20);
+    c += LIGHT_COLOR * (rim(bd, bn, 0.9) * (0.85 + 0.6 * near_pointer(p)) + rim(bd, bn, 9.0) * 0.12);
     // 테두리는 덜 비쳐서 창의 윤곽이 어떤 배경에서도 보인다.
     var alpha = mix(u.opacity, 1.0, exp(min(bd, 0.0) / 1.5) * 0.8);
 

@@ -2,7 +2,7 @@
 
 내 PC에서 쓰는 AI 코딩 에이전트의 **남은 사용량**과 **지금까지 쓴 토큰**을 바탕화면에 보여주는 작은 프로그램입니다. Rust로 만들었습니다.
 
-<img src="docs/screenshot.png" width="328" alt="자세히 보기(예시 데이터)"> <img src="docs/donut.png" width="204" alt="도넛으로 작게 보기(예시 데이터)">
+<img src="docs/screenshot.png" width="328" alt="자세히 보기(예시 데이터)"> <img src="docs/donut.png" width="224" alt="도넛으로 작게 보기(예시 데이터)">
 
 *예시 데이터로 찍은 화면입니다.*
 
@@ -78,7 +78,7 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 | `claude_query_minutes` | `5` | 확인 간격(분) |
 | `scan_seconds` | `30` | 기록을 다시 읽는 간격(초) |
 | `compact` | `false` | 도넛으로 작게 보기 |
-| `transparency` | `0.18` | 유리가 비치는 정도(0~0.45) |
+| `transparency` | `0.12` | 유리가 비치는 정도(0~0.45) |
 | `hidden` | `[]` | 숨길 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode` |
 | `hide_logged_out` | `false` | 로그인 안 된 AI 숨기기 |
 | `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
@@ -99,6 +99,7 @@ ai-usage-cli report --json
 | `src/store.rs` | 읽은 기록을 보관하는 장부(SQLite) |
 | `src/claude_limits.rs`, `src/statusline.rs` | Claude 남은 사용량 |
 | `src/ui.rs`, `src/icons.rs` | 위젯 화면과 아이콘 |
+| `assets/` | 아이콘과 글꼴. 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)를 줄인 것으로 OFL 1.1을 따릅니다 |
 | `src/glass.rs`, `src/glass.wgsl`, `src/motion.rs` | 리퀴드 글래스 효과와 애니메이션 |
 | `src/worker.rs`, `src/tray.rs`, `src/platform.rs` | 백그라운드 작업, 트레이, 운영체제별 처리 |
 | `src/bin/ai-usage-cli.rs` | 터미널용 프로그램 |

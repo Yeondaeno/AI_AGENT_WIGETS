@@ -37,6 +37,17 @@ function Check($what, [scriptblock]$ok) {
   foreach ($i in 1..40) { if (& $ok) { Write-Host "OK    $what"; return }; Start-Sleep -Milliseconds 250 }
   Shot "failed"; throw "실패: $what"
 }
+# 둥근 모서리 바깥이 흰색으로 남지 않고 뒤의 화면이 보여야 한다.
+function CornersClear {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $dot = New-Object System.Drawing.Bitmap 1, 1
+  $g = [System.Drawing.Graphics]::FromImage($dot)
+  foreach ($x in ($r.L + 1), ($r.R - 2)) {
+    $g.CopyFromScreen($x, $r.T + 1, 0, 0, $dot.Size); $c = $dot.GetPixel(0, 0)
+    if ($c.R -gt 240 -and $c.G -gt 240 -and $c.B -gt 240) { return $false }
+  }
+  $true
+}
 # 창 오른쪽 위 모서리에서 n번째 버튼을 누른다. (1 = 닫기)
 function ClickButton($n) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
@@ -61,7 +72,7 @@ foreach ($i in 1..2) {
   if ($i -eq 1) { Start-Sleep 2; Shot "2-donut" }
   ClickButton 3; Check "자세히 보기로 돌아온다 ($i)" { -not (Compact) }
 }
-ClickButton 3; Start-Sleep 1; Shot "3-settings"; ClickButton 3
+ClickButton 3; Start-Sleep 1; Shot "3-settings"; Check "크기를 바꿔도 모서리가 투명하다" { CornersClear }; ClickButton 3
 
 ClickButton 1; Check "닫으면 창이 숨는다" { -not (Shown) }
 Start-Sleep 2
@@ -74,6 +85,7 @@ $tray = [W]::FindWindow("tray_icon_app", $null)
 [W]::PostMessage($tray, 6002, [IntPtr]::Zero, [IntPtr]0x202) | Out-Null   # 트레이 아이콘 왼쪽 클릭
 Check "트레이 아이콘을 누르면 나타난다" { Shown }
 Start-Sleep 1; Shot "4-tray"
+Check "다시 열어도 모서리가 투명하다" { CornersClear }
 
 ClickButton 1; Check "또 숨는다" { -not (Shown) }
 # 메뉴 항목 번호는 1000(위젯 열기)부터 차례로 붙는다.

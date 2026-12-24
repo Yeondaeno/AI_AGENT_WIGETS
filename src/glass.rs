@@ -64,13 +64,12 @@ impl Scene {
 
     /// 카드는 내용보다 먼저 그려야 하지만 크기는 나중에 정해지므로 자리를 먼저 잡는다.
     pub fn reserve_card(&mut self) -> usize {
-        self.push(Kind::Card, Rect::NOTHING, Color32::BLACK, 15.0, 0.0)
+        self.push(Kind::Card, Rect::NOTHING, Color32::BLACK, 12.0, 0.0)
     }
 
-    pub fn set_card(&mut self, index: usize, rect: Rect, tint: Color32, hover: f32) {
+    pub fn set_card(&mut self, index: usize, rect: Rect, hover: f32) {
         let item = &mut self.items[index];
         item.rect = rect.translate(self.offset);
-        item.color = tint;
         item.hover = hover;
     }
 
@@ -80,12 +79,13 @@ impl Scene {
         self.items[i].alpha *= alpha;
     }
 
-    pub fn bar(&mut self, rect: Rect, color: Color32, value: f32) {
-        self.push(Kind::Bar, rect, color, 0.0, value);
+    /// `ticks`가 참이면 4등분 눈금을 새긴다.
+    pub fn bar(&mut self, rect: Rect, color: Color32, value: f32, ticks: bool) {
+        self.push(Kind::Bar, rect, color, ticks as u8 as f32, value);
     }
 
     pub fn ring(&mut self, rect: Rect, color: Color32, value: f32) {
-        self.push(Kind::Ring, rect, color, 3.0, value);
+        self.push(Kind::Ring, rect, color, 2.5, value);
     }
 
     pub fn into_shape(self, screen: Rect, look: Look) -> Shape {
@@ -99,7 +99,6 @@ pub struct Look {
     pub size: Vec2,
     pub body: Rect,
     pub radius: f32,
-    pub phase: f32,
     pub pointer: Vec2,
     pub pointer_glow: f32,
     pub opacity: f32,
@@ -115,7 +114,7 @@ impl Frame {
         let l = &self.look;
         let count = self.items.len().min(MAX_ITEMS);
         let mut f: Vec<f32> = Vec::with_capacity(HEADER_FLOATS + count * ITEM_FLOATS);
-        f.extend([l.size.x, l.size.y, scale, l.phase, l.pointer.x, l.pointer.y, l.pointer_glow, l.opacity]);
+        f.extend([l.size.x, l.size.y, scale, 0.0, l.pointer.x, l.pointer.y, l.pointer_glow, l.opacity]);
         let (c, h) = (l.body.center(), l.body.size() / 2.0);
         f.extend([c.x, c.y, h.x, h.y, count as f32, srgb as u8 as f32, l.radius, 0.0]);
         for i in &self.items[..count] {

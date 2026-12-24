@@ -8,20 +8,18 @@ struct Spring {
     vel: f32,
 }
 
-/// 움직임의 성격
+/// 움직임의 빠르기. 모두 목표를 넘지 않고 부드럽게 멈춘다.
 #[derive(Clone, Copy)]
 pub struct Feel {
     stiffness: f32,
-    /// 1이면 튕기지 않고 멈춘다. 작을수록 출렁인다.
-    damping: f32,
 }
 
-/// 높이처럼 넘치면 안 되는 값
-pub const SMOOTH: Feel = Feel { stiffness: 260.0, damping: 1.0 };
-/// 물방울처럼 살짝 출렁이는 값
-pub const LIQUID: Feel = Feel { stiffness: 320.0, damping: 0.62 };
-/// 천천히 차오르는 값
-pub const GENTLE: Feel = Feel { stiffness: 70.0, damping: 0.95 };
+/// 마우스에 대한 반응(약 0.2초)
+pub const QUICK: Feel = Feel { stiffness: 620.0 };
+/// 펼치기와 등장(약 0.4초)
+pub const SMOOTH: Feel = Feel { stiffness: 240.0 };
+/// 게이지가 차오르는 속도(약 0.7초)
+pub const GENTLE: Feel = Feel { stiffness: 80.0 };
 
 /// 운영체제에서 애니메이션을 껐다면 바로 목표값으로 바뀐다.
 pub fn enabled(ctx: &Context) -> bool {
@@ -39,7 +37,7 @@ pub fn spring(ctx: &Context, id: Id, from: f32, target: f32, feel: Feel) -> f32 
     const STEPS: usize = 4;
     let h = dt / STEPS as f32;
     for _ in 0..STEPS {
-        let friction = 2.0 * feel.damping * feel.stiffness.sqrt();
+        let friction = 2.0 * feel.stiffness.sqrt();
         s.vel += ((target - s.pos) * feel.stiffness - s.vel * friction) * h;
         s.pos += s.vel * h;
     }
