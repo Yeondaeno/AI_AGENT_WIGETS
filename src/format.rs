@@ -27,6 +27,15 @@ pub fn percent_left(p: f64) -> String {
     format!("{:.0}%", p.ceil())
 }
 
+/// 쓴 비율. 조금이라도 썼으면 "0%"로 보이지 않게 한다.
+pub fn percent_used(p: f64) -> String {
+    match p {
+        p if p <= 0.0 => "0%".into(),
+        p if p < 1.0 => "1% 미만".into(),
+        p => format!("{p:.0}%"),
+    }
+}
+
 pub fn commas(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
@@ -87,6 +96,11 @@ mod tests {
         assert_eq!(tokens(99_999_999), "9,999만");
         assert_eq!(tokens(1_234_567_890), "12.3억");
         assert_eq!(tokens(2_500_000_000_000), "2.5조");
+    }
+
+    #[test]
+    fn percents() {
+        assert_eq!([0.0, 0.3, 1.0, 12.5, 104.0].map(percent_used), ["0%", "1% 미만", "1%", "12%", "104%"]);
     }
 
     #[test]

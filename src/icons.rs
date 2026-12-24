@@ -134,9 +134,8 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8], bool); 15] = logos![
+const LOGOS: [(&str, &[u8], bool); 14] = logos![
     "claude" "claude" false,
-    "cowork" "claude" false,
     "codex" "chatgpt" true,
     "gemini" "gemini" false,
     "opencode" "opencode" true,

@@ -3,6 +3,7 @@
 //! Claude Code는 30일, Gemini CLI도 기본 30일이 지나면 원본 로그를 지운다.
 //! 한 번 읽은 기록은 이 장부에 남기 때문에 원본이 지워져도 누적량이 줄지 않는다.
 
+use crate::account::{self, AccountUsage, Reading, WEEKLY};
 use crate::model::{Event, Limit, Source, Tokens};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -39,6 +40,23 @@ pub struct Usage {
     pub all: Tokens,
     pub first_ts: Option<i64>,
     pub models: Vec<ModelUsage>,
+}
+
+impl Usage {
+    pub fn merge(&mut self, o: Usage) {
+        self.today += o.today;
+        self.week += o.week;
+        self.month += o.month;
+        self.all += o.all;
+        self.first_ts = self.first_ts.into_iter().chain(o.first_ts).min();
+        for m in o.models {
+            match self.models.iter_mut().find(|n| n.model == m.model) {
+                Some(n) => n.all += m.all,
+                None => self.models.push(m),
+            }
+        }
+        self.models.sort_by_key(|m| std::cmp::Reverse(m.all.total()));
+    }
 }
 
 /// 기간별 합계의 시작 시각.
@@ -87,7 +105,11 @@ impl Store {
              CREATE TABLE IF NOT EXISTS limits(
                 source TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, used REAL NOT NULL,
                 resets_at INTEGER, observed_at INTEGER NOT NULL, pos INTEGER NOT NULL,
-                PRIMARY KEY(source, id)) WITHOUT ROWID;",
+                PRIMARY KEY(source, id)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS limit_log(
+                source TEXT NOT NULL, id TEXT NOT NULL, ts INTEGER NOT NULL,
+                used REAL NOT NULL, resets_at INTEGER,
+                PRIMARY KEY(source, id, ts)) WITHOUT ROWID;",
         )?;
         Ok(Store { conn })
     }
@@ -218,7 +240,48 @@ impl Store {
              WHERE excluded.observed_at >= observed_at",
             params![source.id(), l.id, l.label, l.used_percent, l.resets_at, l.observed_at, pos],
         )?;
+        if source == Source::ClaudeCode && l.id == WEEKLY {
+            self.log_limit(source, l)?;
+        }
         Ok(())
+    }
+
+    /// 사용률의 변화를 남긴다. 값이 그대로인 동안은 처음과 마지막 시각만 둔다.
+    fn log_limit(&self, source: Source, l: &Limit) -> Result<()> {
+        let last = self.limit_log(source, &l.id, "DESC LIMIT 2")?;
+        if last.first().is_some_and(|p| p.ts >= l.observed_at) {
+            return Ok(());
+        }
+        let new = Reading { ts: l.observed_at, used: l.used_percent, resets_at: l.resets_at };
+        if let [a, b] = last[..]
+            && [a, b].iter().all(|p| (p.used, p.resets_at) == (new.used, new.resets_at))
+        {
+            self.conn.execute(
+                "DELETE FROM limit_log WHERE source=?1 AND id=?2 AND ts=?3",
+                params![source.id(), l.id, a.ts],
+            )?;
+        }
+        self.conn.execute(
+            "INSERT INTO limit_log VALUES(?1,?2,?3,?4,?5)",
+            params![source.id(), l.id, new.ts, new.used, new.resets_at],
+        )?;
+        self.conn.execute("DELETE FROM limit_log WHERE ts < ?1", [l.observed_at - 40 * 86400])?;
+        Ok(())
+    }
+
+    fn limit_log(&self, source: Source, id: &str, order: &str) -> Result<Vec<Reading>> {
+        let sql =
+            format!("SELECT ts,used,resets_at FROM limit_log WHERE source=?1 AND id=?2 ORDER BY ts {order}");
+        let mut st = self.conn.prepare_cached(&sql)?;
+        let rows = st.query_map([source.id(), id], |r| {
+            Ok(Reading { ts: r.get(0)?, used: r.get(1)?, resets_at: r.get(2)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// 계정 전체에서 쓴 양. 확인한 적이 없으면 None
+    pub fn account_usage(&self, source: Source, p: Periods) -> Result<Option<AccountUsage>> {
+        Ok(account::usage(&self.limit_log(source, WEEKLY, "ASC")?, p.today, p.week))
     }
 
     /// 35일 넘게 갱신되지 않은 한도는 의미가 없으므로 제외한다.

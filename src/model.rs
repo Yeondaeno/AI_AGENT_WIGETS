@@ -63,9 +63,17 @@ impl Source {
         Source::ALL.into_iter().find(|s| s.id() == id)
     }
 
+    /// 화면에서 함께 보여줄 AI. Cowork는 Claude와 한도를 나눠 쓰므로 Claude 카드에 합친다.
+    pub fn card(self) -> Source {
+        match self {
+            Source::Cowork => Source::ClaudeCode,
+            s => s,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
-            Source::ClaudeCode => "Claude Code",
+            Source::ClaudeCode => "Claude",
             Source::Cowork => "Claude Cowork",
             Source::Codex => "ChatGPT",
             Source::Gemini => "Gemini CLI",

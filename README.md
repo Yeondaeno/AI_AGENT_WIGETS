@@ -44,8 +44,7 @@ cargo build --release
 
 | 에이전트 | 누적 토큰 | 남은 사용량 |
 | - | - | - |
-| Claude Code (CLI, 데스크톱 앱의 Code 탭, IDE) | O | O (구독 계정) |
-| Claude Cowork (데스크톱 앱) | O | Claude Code와 한도 공유 |
+| Claude (Claude Code CLI·데스크톱 앱의 Code 탭·IDE, Cowork) | O | O (구독 계정, 채팅·클라우드 포함) |
 | ChatGPT (Codex CLI, 데스크톱 앱, IDE) | O | O (구독 계정) |
 | Gemini CLI, OpenCode | O | X |
 | Grok (Grok Build CLI) | O (사용량 파일이 생긴 버전부터) | X |
@@ -77,7 +76,14 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 
 Claude Code는 긴 대화를 요약할 때처럼 대화 기록에 나오지 않는 요청도 보냅니다. Claude Code가 따로 적어 두는 합계와 비교해 빠진 만큼을 더하고, 카드를 펼치면 `대화 요약 등 부가 요청`으로 보여줍니다.
 
-**클라우드에서 실행한 Claude Code 세션**은 기록이 PC에 남지 않아 오늘·최근 7일·누적 토큰에서 빠집니다. 남은 사용량(%)에는 포함됩니다.
+### Claude 전체 사용량
+
+`Claude 전체 사용량`은 채팅, 클라우드 세션, Claude Code, Cowork를 모두 합친 양입니다. Claude는 이들의 사용량을 [하나의 한도로 묶어 셉니다](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work). 위젯은 주간 한도의 사용률을 기록해 두고, 늘어난 만큼을 오늘과 최근 7일로 나눠 더합니다. 다른 기기에서 쓴 양도 들어갑니다.
+
+- 단위는 토큰이 아니라 **주간 한도를 100%로 본 비율**입니다. 채팅과 클라우드 세션은 토큰 수를 PC에 남기지 않습니다.
+- 위젯을 처음 켠 날의 `오늘`은 처음 확인한 시각부터 셉니다.
+- 위젯이 꺼져 있던 동안 늘어난 양은 그 시간에 고르게 쓴 것으로 봅니다.
+- 토큰 수는 `이 PC에 기록된 토큰`에 따로 나옵니다.
 
 ### 남은 사용량을 확인하는 방법
 
@@ -103,7 +109,7 @@ Claude Code는 긴 대화를 요약할 때처럼 대화 기록에 나오지 않�
 | `mini` | `false` | 아주 작게 보기 |
 | `theme` | `"system"` | 화면 테마. `"system"`(Windows 설정), `"light"`, `"dark"` |
 | `transparency` | `0.12` | 유리가 비치는 정도(0~0.45) |
-| `connected` | 자동 | 연결한 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode`, `grok`, `hermes`, `copilot`, `qwen`, `kimi`, `kilo`, `cline`, `pi`, `openclaw` |
+| `connected` | 자동 | 연결한 AI. `claude`(Cowork 포함), `codex`(ChatGPT), `gemini`, `opencode`, `grok`, `hermes`, `copilot`, `qwen`, `kimi`, `kilo`, `cline`, `pi`, `openclaw` |
 | `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
 
 ## 터미널에서 보기
@@ -121,6 +127,7 @@ ai-usage-cli report --json
 | `src/sources/` | 에이전트별 기록 읽기 |
 | `src/store.rs` | 읽은 기록을 보관하는 장부(SQLite) |
 | `src/claude_limits.rs`, `src/statusline.rs` | Claude 남은 사용량 |
+| `src/account.rs` | Claude 전체 사용량 계산 |
 | `src/ui.rs`, `src/icons.rs` | 위젯 화면과 아이콘 |
 | `assets/` | 아이콘, 로고, 글꼴. 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)를 줄인 것으로 OFL 1.1을 따릅니다 |
 | `src/glass.rs`, `src/glass.wgsl`, `src/motion.rs` | 리퀴드 글래스 효과와 애니메이션 |

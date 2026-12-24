@@ -12,6 +12,7 @@ pub mod opencode;
 pub mod pi;
 pub mod qwen;
 
+use crate::account::AccountUsage;
 use crate::config::Config;
 use crate::model::{Event, Limit, Source, Tokens};
 use crate::paths;
@@ -32,6 +33,10 @@ pub struct AgentReport {
     pub recovered: Tokens,
     /// 로그인하지 않은 것이 확실할 때만 true
     pub logged_out: bool,
+    /// 채팅과 클라우드까지 합쳐 계정 전체에서 쓴 양. Claude만 알 수 있다.
+    pub account: Option<AccountUsage>,
+    /// `usage`에 합친 Cowork 토큰
+    pub cowork: Tokens,
 }
 
 impl AgentReport {
@@ -46,6 +51,7 @@ impl AgentReport {
 /// 이 PC에 기록이나 데이터 폴더가 있는지
 pub fn found(cfg: &Config, source: Source) -> bool {
     !match source {
+        Source::ClaudeCode if !paths::cowork_project_dirs(cfg).is_empty() => return true,
         Source::ClaudeCode => paths::claude_dirs(cfg),
         Source::Cowork => paths::cowork_project_dirs(cfg),
         Source::Codex => paths::codex_dirs(cfg),
@@ -100,11 +106,19 @@ pub fn scan(store: &Store, cfg: &Config) -> Vec<String> {
 }
 
 pub fn report(store: &Store, cfg: &Config, now: i64) -> Result<Vec<AgentReport>> {
-    let mut usage = store.usage(Periods::local_now())?;
+    let periods = Periods::local_now();
+    let mut usage = store.usage(periods)?;
     let mut limits = store.limits(now)?;
     let mut out = Vec::new();
-    for source in Source::ALL.into_iter().filter(|s| cfg.is_connected(*s)) {
-        let u = usage.remove(&source);
+    for source in Source::ALL.into_iter().filter(|s| s.card() == *s && cfg.is_connected(*s)) {
+        let mut u = usage.remove(&source);
+        let mut cowork = Tokens::default();
+        if source == Source::ClaudeCode
+            && let Some(more) = usage.remove(&Source::Cowork)
+        {
+            cowork = more.all;
+            u.get_or_insert_default().merge(more);
+        }
         let l = limits.remove(&source).unwrap_or_default();
         // 직접 연결한 AI는 기록이 아직 없어도 보여준다.
         if cfg.connected.is_none() && !found(cfg, source) && u.is_none() && l.is_empty() {
@@ -120,7 +134,9 @@ pub fn report(store: &Store, cfg: &Config, now: i64) -> Result<Vec<AgentReport>>
             // Claude는 Claude Code에 직접 물어보고(claude_limits), OpenCode는 로그인 없이도 쓸 수 있다.
             _ => false,
         };
-        out.push(AgentReport { source, usage: u.unwrap_or_default(), limits: l, recovered, logged_out });
+        let account = store.account_usage(source, periods)?;
+        let usage = u.unwrap_or_default();
+        out.push(AgentReport { source, usage, limits: l, recovered, logged_out, account, cowork });
     }
     Ok(out)
 }
