@@ -1,0 +1,97 @@
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+
+      # 한글과 공백이 든 폴더에서 상태줄 연동이 Git Bash·PowerShell 양쪽에서 되는지 확인
+      - name: 상태줄 연동 확인
+        run: |
+          app="$RUNNER_TEMP/홍 길동/앱"
+          mkdir -p "$app"
+          cp target/release/ai-usage-cli.exe "$app/"
+          "$app/ai-usage-cli.exe" connect-claude
+          cat ~/.claude/settings.json
+          cmd=$(python -c "import json,os;print(json.load(open(os.path.expanduser('~/.claude/settings.json'),encoding='utf-8'))['statusLine']['command'])")
+          json='{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":4102444800},"seven_day":{"used_percentage":41,"resets_at":4102444800}}}'
+          echo "$json" | bash -c "$cmd" | tee bash.txt
+          echo "$json" | powershell -NoProfile -Command "$cmd" | tee ps.txt
+          grep -q "77%" bash.txt && grep -q "77%" ps.txt
+
+      - name: 위젯 실행 확인
+        shell: pwsh
+        run: |
+          $dir = "$HOME\.codex\sessions"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $u = '{"input_tokens":1234567,"cached_input_tokens":1000000,"output_tokens":4567}'
+          $line = '{"timestamp":"' + $ts + '","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":' + $u + ',"last_token_usage":' + $u + '},"rate_limits":{"primary":{"used_percent":80,"window_minutes":300,"resets_at":4102444800}}}}'
+          [IO.File]::WriteAllText("$dir\rollout-1.jsonl", $line + "`n")
+          $p = Start-Process target\release\ai-usage-widget.exe -PassThru -RedirectStandardError widget.log
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          $img.Save("$PWD\smoke\screen.png")
+          Copy-Item widget.log smoke
+          Get-Content widget.log
+          if ($p.HasExited) { throw "위젯이 종료됨: $($p.ExitCode)" }
+          $p.Refresh()
+          if ($p.MainWindowTitle -ne "AI 사용량") { throw "창이 보이지 않음: '$($p.MainWindowTitle)'" }
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshot
+          path: smoke
+          if-no-files-found: ignore
+
+      - run: mkdir dist && cp target/release/ai-usage-widget.exe target/release/ai-usage-cli.exe README.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-usage-widget-windows
+          path: dist
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-usage-widget-windows
+          path: ai-usage-widget
+      - run: zip -r ai-usage-widget-windows.zip ai-usage-widget
+      - run: gh release create "$GITHUB_REF_NAME" ai-usage-widget-windows.zip --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

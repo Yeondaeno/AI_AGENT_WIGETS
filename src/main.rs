@@ -1,0 +1,42 @@
+//! 바탕화면 위젯.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod platform;
+mod ui;
+mod worker;
+
+use ai_usage::{config::Config, paths};
+use eframe::egui;
+
+fn main() -> anyhow::Result<()> {
+    let dir = paths::data_dir();
+    std::fs::create_dir_all(&dir)?;
+    // 두 번 실행하면 조용히 종료한다. 잠금은 프로그램이 끝나면 자동으로 풀린다.
+    let lock = std::fs::File::create(dir.join("widget.lock"))?;
+    if let Err(std::fs::TryLockError::WouldBlock) = lock.try_lock() {
+        return Ok(());
+    }
+
+    let (cfg, warning) = Config::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("AI 사용량")
+        .with_app_id("ai-usage-widget")
+        .with_inner_size([ui::WIDTH, 220.0])
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_icon(platform::icon());
+    if cfg.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        persistence_path: Some(dir.join("window.ron")), // 창 위치 기억
+        ..Default::default()
+    };
+    eframe::run_native(
+        "ai-usage-widget",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, cfg, warning)))),
+    )
+    .map_err(|e| anyhow::anyhow!("창을 열지 못했습니다: {e}"))
+}

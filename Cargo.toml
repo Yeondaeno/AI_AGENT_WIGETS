@@ -1,0 +1,48 @@
+[package]
+name = "ai-usage-widget"
+version = "0.1.0"
+edition = "2024"
+description = "AI 코딩 에이전트의 남은 사용량과 누적 토큰을 보여주는 데스크톱 위젯"
+default-run = "ai-usage-widget"
+
+[lib]
+name = "ai_usage"
+
+[[bin]]
+name = "ai-usage-widget"
+path = "src/main.rs"
+
+[[bin]]
+name = "ai-usage-cli"
+path = "src/bin/ai-usage-cli.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+auto-launch = "0.6.1"
+chrono = "0.4.46"
+dirs = "7.0.0"
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "persistence", "wgpu", "x11", "wayland"] }
+memchr = "2.8.4"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+ruzstd = "0.9.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+walkdir = "3.1.1"
+xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+
+[target."cfg(windows)".dependencies]
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.101.0", features = ["Win32_Graphics_Dwm", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+
+# 파서는 디버그 빌드에서도 대용량 로그를 읽으므로 의존성은 최적화한다.
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

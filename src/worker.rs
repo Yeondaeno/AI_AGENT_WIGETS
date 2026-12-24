@@ -1,0 +1,122 @@
+//! 화면이 멈추지 않도록 로그 스캔과 Claude 조회를 별도 스레드에서 처리한다.
+
+use ai_usage::claude_limits::{self, NeedsUpdate};
+use ai_usage::config::Config;
+use ai_usage::sources::{self, AgentReport};
+use ai_usage::{paths, store::Store};
+use eframe::egui;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    /// 첫 스캔이 끝나기 전에는 None
+    pub agents: Option<Vec<AgentReport>>,
+    pub scanning: bool,
+    pub errors: Vec<String>,
+    /// Claude 남은 사용량을 가져오지 못한 이유
+    pub claude_error: Option<String>,
+}
+
+pub struct Worker {
+    shared: Arc<Mutex<Snapshot>>,
+    scan: Sender<()>,
+    claude: Sender<()>,
+}
+
+impl Worker {
+    pub fn start(cfg: &Config, ctx: egui::Context) -> Worker {
+        let shared = Arc::new(Mutex::new(Snapshot { scanning: true, ..Default::default() }));
+        let (scan, scan_rx) = mpsc::channel();
+        let (claude, claude_rx) = mpsc::channel();
+        {
+            let (cfg, ctx, shared) = (cfg.clone(), ctx.clone(), shared.clone());
+            std::thread::spawn(move || scan_loop(cfg, ctx, shared, scan_rx));
+        }
+        {
+            let (cfg, scan, shared) = (cfg.clone(), scan.clone(), shared.clone());
+            std::thread::spawn(move || claude_loop(cfg, shared, claude_rx, scan));
+        }
+        Worker { shared, scan, claude }
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.shared.lock().unwrap().clone()
+    }
+
+    pub fn refresh(&self) {
+        let _ = self.scan.send(());
+        let _ = self.claude.send(());
+    }
+}
+
+fn open_store() -> anyhow::Result<Store> {
+    Store::open(&paths::data_dir().join("usage.db"))
+}
+
+/// 다음 신호나 제한 시간까지 기다린다. 위젯이 종료되면 false.
+fn wait(rx: &Receiver<()>, time: Duration) -> bool {
+    match rx.recv_timeout(time) {
+        Ok(()) => {
+            while rx.try_recv().is_ok() {} // 연속 클릭은 한 번으로 합친다
+            true
+        }
+        Err(RecvTimeoutError::Timeout) => true,
+        Err(RecvTimeoutError::Disconnected) => false,
+    }
+}
+
+fn scan_loop(cfg: Config, ctx: egui::Context, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>) {
+    let mut store = None;
+    loop {
+        shared.lock().unwrap().scanning = true;
+        ctx.request_repaint();
+        let result = (|| {
+            if store.is_none() {
+                store = Some(open_store()?);
+            }
+            let store = store.as_ref().expect("바로 위에서 열었음");
+            let errors = sources::scan(store, &cfg);
+            let agents = sources::report(store, &cfg, chrono::Local::now().timestamp())?;
+            anyhow::Ok((agents, errors))
+        })();
+        {
+            let mut s = shared.lock().unwrap();
+            s.scanning = false;
+            match result {
+                Ok((agents, errors)) => {
+                    s.agents = Some(agents);
+                    s.errors = errors;
+                }
+                Err(e) => s.errors = vec![format!("{e:#}")],
+            }
+        }
+        ctx.request_repaint();
+        if !wait(&rx, Duration::from_secs(cfg.scan_seconds.max(5))) {
+            return;
+        }
+    }
+}
+
+fn claude_loop(cfg: Config, shared: Arc<Mutex<Snapshot>>, rx: Receiver<()>, scan: Sender<()>) {
+    if !cfg.query_claude_usage || paths::claude_dirs(&cfg).is_empty() {
+        return;
+    }
+    let base = Duration::from_secs(cfg.claude_query_minutes.max(1) * 60);
+    let mut delay = base;
+    loop {
+        let result = open_store().and_then(|s| claude_limits::refresh(&s));
+        let stop = result.as_ref().is_err_and(|e| e.is::<NeedsUpdate>());
+        // 계속 실패하면 간격을 두 배씩, 최대 1시간까지 늘린다.
+        delay = match result {
+            Ok(()) => base,
+            Err(_) => (delay * 2).min(Duration::from_secs(3600)).max(base),
+        };
+        shared.lock().unwrap().claude_error = result.err().map(|e| format!("{e:#}"));
+        let _ = scan.send(());
+        if stop || !wait(&rx, delay) {
+            return;
+        }
+    }
+}

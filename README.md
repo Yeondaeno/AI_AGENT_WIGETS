@@ -1,0 +1,95 @@
+# AI 사용량 위젯
+
+내 PC에서 쓰는 AI 코딩 에이전트의 **남은 사용량**과 **지금까지 쓴 토큰**을 바탕화면에 보여주는 작은 프로그램입니다. Rust로 만들었습니다.
+
+<img src="docs/screenshot.png" width="320" alt="위젯 화면(예시 데이터)">
+
+*예시 데이터로 찍은 화면입니다.*
+
+## 설치 (Windows)
+
+1. GitHub의 **Actions** 탭에서 가장 최근의 성공한 `build`를 열고, 아래쪽 Artifacts에서 `ai-usage-widget-windows`를 내려받습니다.
+2. 원하는 폴더에 압축을 풉니다. 두 exe 파일은 같은 폴더에 두세요.
+3. `ai-usage-widget.exe`를 실행합니다.
+
+서명되지 않은 프로그램이라 Windows가 "PC 보호" 창을 띄울 수 있습니다. **추가 정보 → 실행**을 누르면 됩니다.
+
+직접 빌드하려면 [Rust](https://rustup.rs)를 설치하고 이 폴더에서 실행하세요. 결과물은 `target/release`에 생깁니다.
+
+```bash
+cargo build --release
+```
+
+## 사용법
+
+- 빈 곳이나 카드를 끌면 창이 움직입니다. 위치는 기억됩니다.
+- 카드를 누르면 입력·출력·캐시·모델별 사용량이 펼쳐집니다.
+- 숫자에 마우스를 올리면 정확한 토큰 수가 나옵니다.
+- 위쪽 버튼: 새로고침, 항상 위에 표시, 설정(자동 실행·Claude 상태줄 연동), 최소화, 닫기
+
+## 무엇을 볼 수 있나
+
+| 에이전트 | 누적 토큰 | 남은 사용량 |
+| - | - | - |
+| Claude Code (CLI, 데스크톱 앱의 Code 탭, IDE) | O | O (구독 계정) |
+| Claude Cowork (데스크톱 앱) | O | Claude Code와 한도 공유 |
+| Codex (CLI, 데스크톱 앱, IDE) | O | O (ChatGPT 구독 계정) |
+| Gemini CLI | O | X (CLI가 PC에 기록하지 않음) |
+| OpenCode | O | X (연결한 서비스마다 다름) |
+
+claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 않아 셀 수 없습니다.
+
+### 위젯을 설치하기 전의 사용량
+
+에이전트가 PC에 남긴 기록을 읽으므로 설치 전 사용량도 나옵니다. 다만 이미 지워진 기록은 되살릴 수 없습니다.
+
+- **Claude Code**는 30일이 지난 기록을 지웁니다. 지워진 만큼은 Claude Code의 통계 파일(`stats-cache.json`)로 계산해 `삭제된 로그 (추정)`으로 표시합니다.
+- **Gemini CLI**도 기본 설정에서 30일이 지나면 지웁니다. 지워진 만큼은 알 수 없습니다.
+- **Codex**는 2025년 9월 이전 버전의 기록에 토큰 수가 없습니다.
+
+위젯이 한 번 읽은 기록은 따로 보관하므로, 설치한 뒤에는 원본이 지워져도 누적량이 줄지 않습니다.
+
+### 토큰을 세는 기준
+
+합계 = 입력 + 출력(추론 포함) + 캐시 저장 + 캐시 재사용. 보통 캐시 재사용이 대부분을 차지하며, 이를 뺀 합계는 카드를 펼치면 보입니다. 대화를 이어하거나 분기해서 복사된 기록은 한 번만 셉니다.
+
+### 남은 사용량을 확인하는 방법
+
+- **Claude**: 5분마다 설치된 Claude Code에 `/usage`를 물어봅니다. 토큰을 쓰지 않는 명령입니다. 데스크톱 앱만 쓴다면 [Claude Code CLI](https://code.claude.com/docs/en/setup)를 설치하고 한 번 로그인해야 합니다. 설정에서 **상태줄 연동**을 켜면 터미널에서 쓰는 동안 바로 갱신됩니다.
+- **Codex**: Codex가 응답을 받을 때마다 기록하는 값을 읽습니다. 그래서 마지막으로 Codex를 쓴 시점의 값이며, 카드에 `n분 전 기준`으로 표시됩니다.
+
+## 개인정보
+
+- 위젯은 인터넷에 접속하지 않습니다. `/usage` 확인은 설치된 Claude Code가 직접 합니다.
+- 로그인 토큰이나 API 키를 읽지 않습니다.
+- 대화 내용은 저장하지 않습니다. 시각, 모델 이름, 토큰 수만 보관합니다.
+
+## 설정 파일
+
+`%LOCALAPPDATA%\ai-usage-widget\config.json` (핀 버튼을 한 번 누르면 만들어집니다. 고친 뒤 위젯을 다시 실행하세요.)
+
+| 항목 | 기본값 | 뜻 |
+| - | - | - |
+| `query_claude_usage` | `true` | Claude 남은 사용량 자동 확인 |
+| `claude_query_minutes` | `5` | 확인 간격(분) |
+| `scan_seconds` | `30` | 기록을 다시 읽는 간격(초) |
+| `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
+
+## 터미널에서 보기
+
+`ai-usage-cli.exe`로 같은 정보를 볼 수 있습니다. `report --json`은 엑셀 등 다른 프로그램으로 가져갈 때 쓰면 편합니다.
+
+```bash
+ai-usage-cli report --json
+```
+
+## 코드 구조
+
+| 파일 | 역할 |
+| - | - |
+| `src/sources/` | 에이전트별 기록 읽기 |
+| `src/store.rs` | 읽은 기록을 보관하는 장부(SQLite) |
+| `src/claude_limits.rs`, `src/statusline.rs` | Claude 남은 사용량 |
+| `src/ui.rs`, `src/worker.rs`, `src/platform.rs` | 위젯 화면, 백그라운드 작업, 운영체제별 처리 |
+| `src/bin/ai-usage-cli.rs` | 터미널용 프로그램 |
+| `tests/scan.rs` | 가짜 기록으로 계산이 맞는지 확인하는 테스트 |
