@@ -2,7 +2,9 @@
 
 내 PC에서 쓰는 AI 코딩 에이전트의 **남은 사용량**과 **지금까지 쓴 토큰**을 바탕화면에 보여주는 작은 프로그램입니다. Rust로 만들었습니다.
 
-<img src="docs/screenshot.png" width="328" alt="자세히 보기(예시 데이터)"> <img src="docs/donut.png" width="224" alt="도넛으로 작게 보기(예시 데이터)"> <img src="docs/mini.png" width="138" alt="아주 작게 보기(예시 데이터)">
+<img src="docs/screenshot.png" width="328" alt="자세히 보기, 다크 테마(예시 데이터)"> <img src="docs/light.png" width="328" alt="자세히 보기, 라이트 테마(예시 데이터)">
+
+<img src="docs/donut.png" width="224" alt="도넛으로 작게 보기(예시 데이터)"> <img src="docs/mini.png" width="138" alt="아주 작게 보기(예시 데이터)">
 
 *예시 데이터로 찍은 화면입니다.*
 
@@ -30,6 +32,8 @@ cargo build --release
 - **아주 작게 보기**에서는 AI마다 로고, 링, 퍼센트만 나옵니다. 5시간과 주간 한도 중 **더 적게 남은 쪽**을 보여줍니다. 끌면 옮겨지고, 누르면 원래 크기로 돌아옵니다. 트레이 아이콘을 오른쪽 클릭해 **크게 보기**를 눌러도 됩니다.
 - **닫기**를 눌러도 끝나지 않고 작업 표시줄 오른쪽 트레이에 남습니다. 트레이 아이콘을 누르거나 위젯을 다시 실행하면 창이 나타납니다. 아이콘이 안 보이면 `^`를 눌러 보세요. 완전히 끝내려면 트레이 아이콘을 오른쪽 클릭해 **종료**를 누릅니다.
 - **설정**에서 보고 싶은 AI만 고를 수 있습니다. `로그인 안 된 AI 숨기기`를 켜면 로그인하지 않은 것이 확실한 Claude Code, ChatGPT, Gemini CLI가 자동으로 숨습니다. 숨긴 동안에도 토큰은 계속 기록됩니다.
+- 설정의 **화면 테마**에서 자동, 라이트, 다크 중 하나를 고릅니다. 자동은 Windows의 앱 모드를 따라갑니다.
+- 키보드로도 쓸 수 있습니다. `Tab`으로 옮기고 `Space`로 누르며, `Esc`는 설정을 닫습니다. 투명도는 좌우 화살표로 조절합니다.
 - 설정의 **유리 투명도**로 바탕화면이 비치는 정도를 조절합니다. Windows 설정에서 `애니메이션 효과`를 끄면 위젯의 움직임도 꺼집니다.
 
 ## 무엇을 볼 수 있나
@@ -80,6 +84,7 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 | `scan_seconds` | `30` | 기록을 다시 읽는 간격(초) |
 | `compact` | `false` | 도넛으로 작게 보기 |
 | `mini` | `false` | 아주 작게 보기 |
+| `theme` | `"system"` | 화면 테마. `"system"`(Windows 설정), `"light"`, `"dark"` |
 | `transparency` | `0.12` | 유리가 비치는 정도(0~0.45) |
 | `hidden` | `[]` | 숨길 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode` |
 | `hide_logged_out` | `false` | 로그인 안 된 AI 숨기기 |
@@ -103,6 +108,7 @@ ai-usage-cli report --json
 | `src/ui.rs`, `src/icons.rs` | 위젯 화면과 아이콘 |
 | `assets/` | 아이콘, 로고, 글꼴. 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)를 줄인 것으로 OFL 1.1을 따릅니다 |
 | `src/glass.rs`, `src/glass.wgsl`, `src/motion.rs` | 리퀴드 글래스 효과와 애니메이션 |
+| `src/theme.rs` | 라이트와 다크 테마의 색 |
 | `src/worker.rs`, `src/tray.rs`, `src/platform.rs` | 백그라운드 작업, 트레이, 운영체제별 처리 |
 | `src/bin/ai-usage-cli.rs` | 터미널용 프로그램 |
 | `tests/scan.rs` | 가짜 기록으로 계산이 맞는지 확인하는 테스트 |

@@ -60,6 +60,21 @@ function ClickAt($x, $y) {
   [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
   [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
 }
+# 창 왼쪽 여백의 밝기(0~255)
+function Brightness {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $s = [W]::GetDpiForWindow($h) / 96
+  $dot = New-Object System.Drawing.Bitmap 1, 1
+  [System.Drawing.Graphics]::FromImage($dot).CopyFromScreen([int]($r.L + 6 * $s), [int]($r.T + 150 * $s), 0, 0, $dot.Size)
+  $c = $dot.GetPixel(0, 0); ($c.R + $c.G + $c.B) / 3
+}
+# 설정의 '화면 테마'에서 고른다. (AI가 두 개일 때의 위치)
+function PickTheme($x, $want) {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $s = [W]::GetDpiForWindow($h) / 96
+  ClickAt ([int]($r.L + $x * $s)) ([int]($r.T + 192 * $s))
+  Check "테마를 $want(으)로 바꾼다" { (Get-Content $config -Raw | ConvertFrom-Json).theme -eq $want }
+}
 function Compact { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).compact }
 function Mini { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).mini }
 # 창 크기(논리 픽셀)
@@ -81,7 +96,10 @@ foreach ($i in 1..2) {
   if ($i -eq 1) { Start-Sleep 2; Shot "2-donut" }
   ClickButton 3; Check "자세히 보기로 돌아온다 ($i)" { -not (Compact) }
 }
-ClickButton 3; Start-Sleep 1; Shot "3-settings"; Check "크기를 바꿔도 모서리가 투명하다" { CornersClear }; ClickButton 3
+ClickButton 3; Start-Sleep 1; Shot "3-settings"; Check "크기를 바꿔도 모서리가 투명하다" { CornersClear }
+PickTheme 235 "light"; Check "라이트는 밝다" { (Brightness) -gt 150 }; Shot "6-light"
+PickTheme 283 "dark"; Check "다크는 어둡다" { (Brightness) -lt 110 }; Shot "7-dark"
+ClickButton 3
 
 ClickButton 5; Check "아주 작게 바뀐다" { (Mini) -and (Size).H -lt 40 -and (Size).W -lt 180 }
 Start-Sleep 2; Shot "5-mini"

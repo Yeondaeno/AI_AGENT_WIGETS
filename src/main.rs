@@ -5,6 +5,7 @@ mod glass;
 mod icons;
 mod motion;
 mod platform;
+mod theme;
 mod tray;
 mod ui;
 mod worker;

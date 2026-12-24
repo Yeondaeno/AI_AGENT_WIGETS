@@ -56,3 +56,19 @@ pub fn spring(ctx: &Context, id: Id, from: f32, target: f32, feel: Feel) -> f32 
 pub fn reset(ctx: &Context, id: Id) {
     ctx.data_mut(|d| d.remove_temp::<Spring>(id));
 }
+
+/// 바뀐 숫자를 이전 값에서 새 값까지 굴린다. 처음 나타날 때는 바로 보여준다.
+pub fn count(ctx: &Context, id: Id, value: u64) -> u64 {
+    let (mut from, mut to, mut turn) = ctx.data(|d| d.get_temp(id)).unwrap_or((value, value, 0u32));
+    let at = |from: u64, to: u64, t: f32| {
+        if t >= 1.0 { to } else { (from as f64 + (to as f64 - from as f64) * t as f64) as u64 }
+    };
+    let progress = |turn: u32| {
+        if turn == 0 { 1.0 } else { spring(ctx, id.with(turn), 0.0, 1.0, SMOOTH).clamp(0.0, 1.0) }
+    };
+    if value != to {
+        (from, to, turn) = (at(from, to, progress(turn)), value, turn + 1);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (from, to, turn)));
+    at(from, to, progress(turn))
+}

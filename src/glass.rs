@@ -105,6 +105,8 @@ pub struct Look {
     pub pointer: Vec2,
     pub pointer_glow: f32,
     pub opacity: f32,
+    /// 0이면 다크, 1이면 라이트
+    pub light: f32,
 }
 
 struct Frame {
@@ -117,7 +119,7 @@ impl Frame {
         let l = &self.look;
         let count = self.items.len().min(MAX_ITEMS);
         let mut f: Vec<f32> = Vec::with_capacity(HEADER_FLOATS + count * ITEM_FLOATS);
-        f.extend([l.size.x, l.size.y, scale, 0.0, l.pointer.x, l.pointer.y, l.pointer_glow, l.opacity]);
+        f.extend([l.size.x, l.size.y, scale, l.light, l.pointer.x, l.pointer.y, l.pointer_glow, l.opacity]);
         let (c, h) = (l.body.center(), l.body.size() / 2.0);
         f.extend([c.x, c.y, h.x, h.y, count as f32, srgb as u8 as f32, l.radius, 0.0]);
         for i in &self.items[..count] {

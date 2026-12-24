@@ -21,6 +21,7 @@ pub enum Icon {
     /// 링과 숫자만 보기
     Shrink,
     Expand,
+    Check,
     Clock,
     Calendar,
     Sun,
@@ -47,21 +48,10 @@ pub fn paint(p: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
                 p.circle_filled(at(knob, y), 2.2 * u, color);
             }
         }
-        Icon::Pin => {
-            p.line(
-                vec![
-                    at(-2.6, -5.5),
-                    at(2.6, -5.5),
-                    at(2.0, -0.6),
-                    at(4.2, 1.8),
-                    at(-4.2, 1.8),
-                    at(-2.0, -0.6),
-                    at(-2.6, -5.5),
-                ],
-                s,
-            );
-            line(at(0.0, 1.8), at(0.0, 6.0));
+        Icon::Check => {
+            p.line(vec![at(-4.6, 0.4), at(-1.4, 3.6), at(4.6, -3.4)], s);
         }
+        Icon::Pin => pin(p, center, size, 1.0, color),
         Icon::Refresh => refresh(p, center, size, 0.0, color),
         Icon::Donut => {
             p.circle_stroke(center, 5.2 * u, s);
@@ -104,6 +94,17 @@ pub fn paint(p: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
             }
         }
     }
+}
+
+/// 압정. 꽂으면(1) 똑바로 서고 빼면(0) 기울어진다.
+pub fn pin(p: &Painter, center: Pos2, size: f32, upright: f32, color: Color32) {
+    let u = size / 12.0;
+    let lean = Rot2::from_angle((1.0 - upright) * 0.7);
+    let at = |x: f32, y: f32| center + lean * vec2(x, y) * u;
+    let s = Stroke::new(1.3, color);
+    let head = [(-2.6, -5.5), (2.6, -5.5), (2.0, -0.6), (4.2, 1.8), (-4.2, 1.8), (-2.0, -0.6), (-2.6, -5.5)];
+    p.line(head.map(|(x, y)| at(x, y)).to_vec(), s);
+    p.line_segment([at(0.0, 1.8), at(0.0, 6.0)], s);
 }
 
 /// 새로고침 아이콘. `turn`바퀴만큼 돌려서 그린다.
@@ -156,7 +157,12 @@ pub fn texture(ctx: &Context, name: &str, icon: &IconData) -> TextureHandle {
 pub fn logo(p: &Painter, source: Source, rect: Rect, alpha: f32) {
     if let Some(t) = p.ctx().data(|d| d.get_temp::<TextureHandle>(logo_id(source))) {
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        p.image(t.id(), rect, whole, Color32::WHITE.gamma_multiply(alpha));
+        // 한 가지 색으로 된 로고는 테마에 맞춰 칠한다.
+        let tint = match source {
+            Source::Codex | Source::OpenCode => crate::theme::of(p.ctx()).text,
+            _ => Color32::WHITE,
+        };
+        p.image(t.id(), rect, whole, tint.gamma_multiply(alpha));
     }
 }
 

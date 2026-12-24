@@ -11,7 +11,7 @@ struct Item {
 struct Scene {
     size: vec2f,
     scale: f32,
-    pad0: f32,
+    light: f32,
     pointer: vec2f,
     pointer_glow: f32,
     opacity: f32,
@@ -65,12 +65,23 @@ fn near_pointer(p: vec2f) -> f32 {
     return exp(-dot(d, d) / 7000.0) * u.pointer_glow;
 }
 
-// 유리판 뒤의 어두운 면. 비스듬한 빛 한 줄이 가장자리에서 휘어 보인다.
+// 빛을 더한다. 밝은 테마에서는 흰색에 가까워진다.
+fn shine(c: vec3f, amount: f32) -> vec3f {
+    return mix(c + LIGHT_COLOR * amount, mix(c, vec3f(1.0), clamp(amount * 1.3, 0.0, 1.0)), u.light);
+}
+
+// 밝은 테마의 윤곽선. 흰 유리끼리도 구분되도록 가장자리만 옅게 어둡다.
+fn outline(c: vec3f, d: f32, amount: f32) -> vec3f {
+    return c * (1.0 - u.light * amount * exp(min(d, 0.0) / 0.7));
+}
+
+// 유리판 뒤의 면. 비스듬한 빛 한 줄이 가장자리에서 휘어 보인다.
 fn backdrop(p: vec2f) -> vec3f {
     let y = clamp(p.y / u.size.y, 0.0, 1.0);
-    let base = mix(vec3f(0.098, 0.115, 0.158), vec3f(0.052, 0.062, 0.092), y);
-    let band = pow(0.5 + 0.5 * sin(dot(p, vec2f(0.0125, 0.0105)) - 0.9), 6.0);
-    return base + vec3f(0.62, 0.74, 0.92) * (0.15 * band * (1.0 - 0.6 * y) + 0.06 * near_pointer(p));
+    let dark = mix(vec3f(0.098, 0.115, 0.158), vec3f(0.052, 0.062, 0.092), y);
+    let light = mix(vec3f(0.940, 0.950, 0.968), vec3f(0.885, 0.902, 0.930), y);
+    let band = pow(0.5 + 0.5 * sin(dot(p, vec2f(0.0125, 0.0105)) - 0.9), 6.0) * (1.0 - 0.6 * y);
+    return shine(mix(dark, light, u.light), band * mix(0.13, 0.55, u.light) + 0.05 * near_pointer(p));
 }
 
 // 유리 가장자리의 반사광: 빛을 받는 쪽과 그 반대쪽이 밝다.
@@ -88,15 +99,18 @@ fn glass_card(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let hover = it.param.w;
     let d = box_distance(q, half, r);
     let a = cover(d) * it.color.a;
-    if (a <= 0.0) { return under; }
+    // 밝은 테마에서만 카드 아래에 옅은 그림자를 둔다.
+    let shade = box_distance(q - vec2f(0.0, 1.5), half, r);
+    let c = under * (1.0 - 0.07 * u.light * exp(-max(shade, 0.0) / 3.0) * it.color.a);
+    if (a <= 0.0) { return c; }
 
     // 두꺼운 가장자리가 뒤쪽 빛을 휘게 한다.
     let n = box_normal(q, half, r);
     let edge = 1.0 - clamp(-d / 14.0, 0.0, 1.0);
-    var g = backdrop(p - n * edge * edge * 60.0) * 0.9;
-    g += LIGHT_COLOR * (0.050 + 0.022 * hover);
-    g += LIGHT_COLOR * (rim(d, n, 0.8) * (0.72 + 0.7 * near_pointer(p)) + rim(d, n, 6.0) * 0.10);
-    return mix(under, g, a);
+    var g = backdrop(p - n * edge * edge * 60.0) * mix(0.9, 1.0, u.light);
+    g = outline(shine(g, mix(0.050 + 0.022 * hover, 0.42 + 0.16 * hover, u.light)), d, 0.16);
+    g = shine(g, (1.0 - 0.7 * u.light) * (rim(d, n, 0.8) * (0.72 + 0.7 * near_pointer(p)) + rim(d, n, 6.0) * 0.10));
+    return mix(c, g, a);
 }
 
 fn pill(under: vec3f, p: vec2f, it: Item) -> vec3f {
@@ -104,17 +118,20 @@ fn pill(under: vec3f, p: vec2f, it: Item) -> vec3f {
     let d = box_distance(q, it.rect.zw, it.param.x);
     let n = box_normal(q, it.rect.zw, it.param.x);
     let a = cover(d) * it.color.a;
-    return mix(under, it.color.rgb, a * it.param.z) + LIGHT_COLOR * rim(d, n, 0.8) * a * 0.5;
+    let c = mix(under, it.color.rgb, a * it.param.z);
+    return mix(under, shine(outline(c, d, 0.12), rim(d, n, 0.8) * mix(0.5, 0.15, u.light)), a);
 }
 
 // 게이지의 빈 부분
 fn trough(under: vec3f, a: f32) -> vec3f {
-    return mix(under, under * 0.45 + LIGHT_COLOR * 0.045, a);
+    let light = under * vec3f(0.850, 0.868, 0.895);
+    return mix(under, mix(under * 0.45 + LIGHT_COLOR * 0.045, light, u.light), a);
 }
 
 // 4등분 눈금. 채워진 곳은 어둡게, 빈 곳은 밝게 새긴다.
 fn tick(c: vec3f, on: f32, filled: f32) -> vec3f {
-    return mix(c, mix(c + LIGHT_COLOR * 0.20, c * 0.55, filled), on);
+    let empty = mix(c + LIGHT_COLOR * 0.20, c * 0.78, u.light);
+    return mix(c, mix(empty, c * mix(0.55, 0.70, u.light), filled), on);
 }
 
 fn bar(under: vec3f, p: vec2f, it: Item) -> vec3f {
@@ -171,7 +188,8 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let bn = box_normal(bq, u.body.zw, u.body_radius);
     let edge = 1.0 - clamp(-bd / 20.0, 0.0, 1.0);
     var c = backdrop(p - bn * edge * edge * 50.0);
-    c += LIGHT_COLOR * (rim(bd, bn, 0.9) * (0.85 + 0.6 * near_pointer(p)) + rim(bd, bn, 9.0) * 0.12);
+    c = outline(c, bd, 0.22);
+    c = shine(c, (1.0 - 0.6 * u.light) * (rim(bd, bn, 0.9) * (0.85 + 0.6 * near_pointer(p)) + rim(bd, bn, 9.0) * 0.12));
     // 테두리는 덜 비쳐서 창의 윤곽이 어떤 배경에서도 보인다.
     var alpha = mix(u.opacity, 1.0, exp(min(bd, 0.0) / 1.5) * 0.8);
 
