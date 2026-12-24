@@ -125,19 +125,19 @@ PickTheme 280 "dark"; Check "다크는 어둡다" { (Brightness) -lt 110 }; Shot
 NothingAround "9-over-white-dark"
 ClickButton 3; Start-Sleep 1
 
-# 아래쪽 'AI 연결하기'로 목록을 열고 Claude Code를 연결했다가 끊는다.
+# 아래쪽 'AI 연결하기'로 목록을 열고 Claude Code를 끊었다가 다시 연결한다.
 function ClickIn($x, $y) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $s = [W]::GetDpiForWindow($h) / 96
   ClickAt ([int]($r.L + $x * $s)) ([int]($r.T + $y * $s))
 }
 function Connected { @((Get-Content $config -Raw | ConvertFrom-Json).connected) -join "," }
-Check "처음에는 쓰고 있는 AI만 연결된다" { (Connected) -eq "codex" }
-ClickIn 164 ((Size).H - 23); Check "연결 목록이 열린다" { (Size).H -gt 500 }
-Start-Sleep 1; ClickIn 287 168; Check "Claude Code를 연결한다" { (Connected) -eq "codex,claude" }
+Check "처음에는 쓰고 있는 AI만 연결된다" { (Connected) -eq "claude,codex" }
+ClickIn 164 ((Size).H - 23); Check "연결 목록이 열린다" { (Size).H -gt 600 }
+Start-Sleep 1; ClickIn 287 168; Check "Claude Code 연결을 끊는다" { (Connected) -eq "codex" }
 Shot "10-connect"
-ClickIn 287 168; Check "Claude Code 연결을 끊는다" { (Connected) -eq "codex" }
-ClickIn 284 76; Check "연결 목록이 닫힌다" { (Size).H -lt 500 }
+ClickIn 287 168; Check "Claude Code를 다시 연결한다" { (Connected) -eq "codex,claude" }
+ClickIn 284 76; Check "연결 목록이 닫힌다" { (Size).H -lt 600 }
 Start-Sleep 1
 
 ClickButton 5; Check "아주 작게 바뀐다" { (Mini) -and (Size).H -lt 40 -and (Size).W -lt 180 }
