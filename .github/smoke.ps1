@@ -39,9 +39,11 @@ function Shot($name) {
   [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
   $img.Save("$PWD\smoke\$name.png")
 }
+$failed = @()
 function Check($what, [scriptblock]$ok) {
   foreach ($i in 1..40) { if (& $ok) { Write-Host "OK    $what"; return }; Start-Sleep -Milliseconds 250 }
-  Shot "failed"; throw "실패: $what"
+  # 뒤의 항목도 한 번에 볼 수 있도록 끝까지 검사하고, 실패는 마지막에 모아 알린다.
+  $script:failed += $what; Shot "failed-$($failed.Count)"; Write-Host "실패  $what"
 }
 # 둥근 모서리 바깥이 흰색으로 남지 않고 뒤의 화면이 보여야 한다.
 function CornersClear {
@@ -184,6 +186,7 @@ Start-Sleep 1
 $bar = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $shell = New-Object -ComObject Shell.Application
+$empty = 770   # 하단 바에서 아이콘과 시계 사이의 빈 곳
 function Rect { $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null; $r }
 function MoveTo($x, $y) { [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, 0, 0, 0x15) | Out-Null; Start-Sleep -Milliseconds 500 }
 # 창 가운데에서 실제로 보이는 창이 위젯인지
@@ -199,7 +202,7 @@ $r = Rect; $x = $r.L + 90; $y = $r.T + 8
 foreach ($i in 1..30) { [W]::SetCursorPos($x, $y + $i * ($screen.Bottom - 5 - $y) / 30) | Out-Null; Start-Sleep -Milliseconds 40 }
 [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 Check "마우스로 끌어도 표시줄 바로 위에서 멈춘다" { (Rect).B -eq $bar }
-ClickAt 460 ($screen.Bottom - 8); Check "고정하면 표시줄을 눌러도 보인다" { Seen }; Shot "11-taskbar"
+ClickAt $empty ($screen.Bottom - 8); Check "고정하면 표시줄을 눌러도 보인다" { Seen }; Shot "11-taskbar"
 [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
 $shell.ToggleDesktop(); Start-Sleep 2; Check "고정하면 바탕 화면 보기에서도 보인다" { Seen }; Shot "12-desktop"
 $shell.ToggleDesktop(); Start-Sleep 2; Check "바탕 화면 보기를 끝내도 보인다" { Seen }
@@ -214,7 +217,7 @@ Get-Process msedge* | Stop-Process -Force; Start-Sleep 2
 Get-Process notepad* | Stop-Process -Force; Start-Sleep 2
 $shell.ToggleDesktop(); Start-Sleep 2; Check "바탕 화면에서는 보인다" { Seen }
 $shell.ToggleDesktop(); Start-Sleep 2
-ClickAt 460 ($screen.Bottom - 8); [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Check "고정을 꺼도 표시줄에 가려지지 않는다" { Seen }
+ClickAt $empty ($screen.Bottom - 8); [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Check "고정을 꺼도 표시줄에 가려지지 않는다" { Seen }
 ClickButton 6; Check "다시 고정한다" { Pinned }
 ClickButton 2; Check "최소화 버튼이 동작한다" { [W]::IsIconic($h) }
 Start-Process $exe -Wait; Check "최소화한 창이 다시 열린다" { Seen }
@@ -223,3 +226,4 @@ ClickButton 1; Check "종료 전에 숨는다" { -not (Shown) }
 foreach ($id in 1002, 1003) { [W]::PostMessage($tray, 0x111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null }
 Check "숨은 상태에서 '종료'가 동작한다" { $p.HasExited }
 Get-Content smoke\widget.log
+if ($failed) { throw "실패 $($failed.Count)개: $($failed -join ', ')" }
