@@ -3,7 +3,7 @@
 //! Claude Code는 30일, Gemini CLI도 기본 30일이 지나면 원본 로그를 지운다.
 //! 한 번 읽은 기록은 이 장부에 남기 때문에 원본이 지워져도 누적량이 줄지 않는다.
 
-use crate::account::{self, AccountUsage, Reading, WEEKLY};
+use crate::account::{self, AccountUsage, Reading, SESSION, WEEKLY};
 use crate::model::{Event, Limit, Source, Tokens};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -240,7 +240,7 @@ impl Store {
              WHERE excluded.observed_at >= observed_at",
             params![source.id(), l.id, l.label, l.used_percent, l.resets_at, l.observed_at, pos],
         )?;
-        if source == Source::ClaudeCode && l.id == WEEKLY {
+        if source == Source::ClaudeCode && [WEEKLY, SESSION].contains(&l.id.as_str()) {
             self.log_limit(source, l)?;
         }
         Ok(())
@@ -265,7 +265,7 @@ impl Store {
             "INSERT INTO limit_log VALUES(?1,?2,?3,?4,?5)",
             params![source.id(), l.id, new.ts, new.used, new.resets_at],
         )?;
-        self.conn.execute("DELETE FROM limit_log WHERE ts < ?1", [l.observed_at - 40 * 86400])?;
+        self.conn.execute("DELETE FROM limit_log WHERE ts < ?1", [l.observed_at - 15 * 86400])?;
         Ok(())
     }
 
@@ -281,7 +281,8 @@ impl Store {
 
     /// 계정 전체에서 쓴 양. 확인한 적이 없으면 None
     pub fn account_usage(&self, source: Source, p: Periods) -> Result<Option<AccountUsage>> {
-        Ok(account::usage(&self.limit_log(source, WEEKLY, "ASC")?, p.today, p.week))
+        let log = |id| self.limit_log(source, id, "ASC");
+        Ok(account::usage(&log(WEEKLY)?, &log(SESSION)?, p.today, p.week))
     }
 
     /// 35일 넘게 갱신되지 않은 한도는 의미가 없으므로 제외한다.

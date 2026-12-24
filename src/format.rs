@@ -27,6 +27,17 @@ pub fn percent_left(p: f64) -> String {
     format!("{:.0}%", p.ceil())
 }
 
+/// 추정한 비율. 작은 값의 변화도 보이도록 소수 첫째 자리까지 쓴다.
+pub fn percent_estimated(p: f64) -> String {
+    let tenths = (p * 10.0).round();
+    match tenths {
+        t if p <= 0.0 && t == 0.0 => "0%".into(),
+        t if t < 1.0 => "0.1% 미만".into(),
+        t if t < 100.0 => format!("약 {}%", t / 10.0),
+        _ => format!("약 {p:.0}%"),
+    }
+}
+
 /// 쓴 비율. 조금이라도 썼으면 "0%"로 보이지 않게 한다.
 pub fn percent_used(p: f64) -> String {
     match p {
@@ -101,6 +112,10 @@ mod tests {
     #[test]
     fn percents() {
         assert_eq!([0.0, 0.3, 1.0, 12.5, 104.0].map(percent_used), ["0%", "1% 미만", "1%", "12%", "104%"]);
+        assert_eq!(
+            [0.0, 0.02, 0.43, 3.0, 12.6].map(percent_estimated),
+            ["0%", "0.1% 미만", "약 0.4%", "약 3%", "약 13%"]
+        );
     }
 
     #[test]

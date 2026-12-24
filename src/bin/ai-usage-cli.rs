@@ -67,7 +67,7 @@ fn report(store: &Store, now: i64, json: bool) -> Result<()> {
                     "all_time_estimated_part": t(a.recovered),
                     "account_usage": a.account.map(|u| serde_json::json!({
                         "today_percent": u.today, "last_7_days_percent": u.week,
-                        "today_since": u.today_since,
+                        "today_since": u.today_since, "today_estimated": u.today_estimated,
                     })),
                     "limits": a.limits.iter().map(|l| serde_json::json!({
                         "id": l.id, "label": l.label,
@@ -96,7 +96,7 @@ fn report(store: &Store, now: i64, json: bool) -> Result<()> {
             if let Some(u) = &a.account {
                 println!(
                     "  전체 사용량(주간 한도 기준): 오늘 {} | 7일 {}",
-                    format::percent_used(u.today),
+                    u.today_text(),
                     format::percent_used(u.week)
                 );
             }
