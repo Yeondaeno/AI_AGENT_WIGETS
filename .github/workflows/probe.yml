@@ -1,0 +1,13 @@
+name: probe
+on: { push: { branches: ["claude/**"], paths: [".github/probe.ps1", ".github/workflows/probe.yml"] } }
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release download v0.2.0 -p "*.zip" && Expand-Archive *.zip old
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: .\.github\probe.ps1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: probe, path: probe }
