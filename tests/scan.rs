@@ -20,7 +20,20 @@ impl Env {
         // 테스트를 실행하는 PC의 실제 기록이 섞이지 않게 기본 홈을 없는 폴더로 돌린다.
         unsafe {
             std::env::set_var("AI_USAGE_HOME", "/nonexistent-ai-usage-home");
-            let dirs = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_DATA_DIR", "XDG_DATA_HOME"];
+            let dirs = [
+                "CLAUDE_CONFIG_DIR",
+                "CODEX_HOME",
+                "OPENCODE_DATA_DIR",
+                "XDG_DATA_HOME",
+                "GROK_HOME",
+                "HERMES_HOME",
+                "COPILOT_HOME",
+                "QWEN_HOME",
+                "KIMI_CODE_HOME",
+                "CLINE_DATA_DIR",
+                "PI_CODING_AGENT_DIR",
+                "OPENCLAW_STATE_DIR",
+            ];
             let keys = ["OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
             for v in dirs.iter().chain(&keys) {
                 std::env::remove_var(v);
@@ -269,4 +282,174 @@ fn detects_logged_out_only_when_certain() {
     e.write(".codex/config.toml", "");
     e.write(".codex/auth.json", "{}");
     assert!(!e.get(Source::Codex).logged_out);
+}
+
+/// 아래 형식은 각 프로그램을 실제로 실행해 얻은 기록에서 가져왔다.
+/// 요청 하나가 입력 1000(그중 캐시 300), 출력 50(그중 추론 20)이다.
+const ONE: Tokens = Tokens { input: 700, cache_read: 300, cache_write: 0, output: 50 };
+
+#[test]
+fn grok_turns() {
+    let e = Env::new();
+    let f = ".grok/sessions/%2Fw/s1/usage.json";
+    let turn = |n: u32| {
+        let u = r#""inputTokens":1000,"outputTokens":50,"cachedReadTokens":300,"cacheCreationTokens":0,"reasoningTokens":20,"totalTokens":1050"#;
+        format!(
+            r#"{{"turnNumber":{n},"endedAt":"2026-01-01T00:00:00.5Z",{u},"primaryModelId":"g","modelUsage":{{"g":{{{u}}}}}}}"#
+        )
+    };
+    let file = |turns: &str| format!(r#"{{"sessionId":"s1","turns":[{turns}]}}"#);
+    e.write(f, &file(&turn(1)));
+    assert_eq!(e.get(Source::Grok).usage.all, ONE);
+    e.write(f, &file(&format!("{},{}", turn(1), turn(2))));
+    assert_eq!(e.get(Source::Grok).usage.all, t(1400, 600, 0, 100));
+}
+
+#[test]
+fn hermes_counts_growth_of_running_totals() {
+    let e = Env::new();
+    let home = e.dir.path().join("home/AppData/Local/hermes");
+    fs::create_dir_all(&home).unwrap();
+    let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE sessions(id TEXT, model TEXT, started_at REAL, ended_at REAL);
+         CREATE TABLE session_model_usage(session_id TEXT, model TEXT, task TEXT, input_tokens INT,
+            output_tokens INT, cache_read_tokens INT, cache_write_tokens INT, reasoning_tokens INT, last_seen REAL);
+         INSERT INTO sessions VALUES('s','h',1000.5,NULL);
+         INSERT INTO session_model_usage VALUES('s','h','',700,50,300,0,20,1000.7);",
+    )
+    .unwrap();
+    assert_eq!(e.get(Source::Hermes).usage.all, ONE);
+    assert_eq!(e.get(Source::Hermes).usage.today.total(), 0);
+    // 같은 대화를 오늘 이어 가면 늘어난 만큼만 오늘 사용량이 된다.
+    let now = chrono::Utc::now().timestamp() as f64;
+    db.execute("UPDATE session_model_usage SET input_tokens=1400, output_tokens=100, last_seen=?1", [now])
+        .unwrap();
+    let r = e.get(Source::Hermes);
+    assert_eq!(r.usage.all, t(1400, 300, 0, 100));
+    assert_eq!(r.usage.today, t(700, 0, 0, 50));
+}
+
+#[test]
+fn copilot_prefers_request_records_over_totals() {
+    let e = Env::new();
+    let u = r#""inputTokens":1000,"outputTokens":50,"cacheReadTokens":300,"cacheWriteTokens":0,"reasoningTokens":20"#;
+    let record = format!(
+        r#"{{"type":"session.usage_record","data":{{"usage":{{"accounting":{{"sourceSessionId":"s","sequence":1}},"model":"m",{u}}}}},"id":"1","timestamp":"2026-01-01T00:00:00Z"}}"#
+    ) + "\n";
+    let shutdown = format!(
+        r#"{{"type":"session.shutdown","data":{{"modelMetrics":{{"m":{{"usage":{{{u}}}}}}}}},"id":"2","timestamp":"2026-01-01T00:01:00Z"}}"#
+    ) + "\n";
+    e.write(".copilot/session-state/s/events.jsonl", &(record.clone() + &shutdown));
+    // 분기한 대화에 복사된 기록
+    e.write(".copilot/session-state/fork/events.jsonl", &record);
+    assert_eq!(e.get(Source::Copilot).usage.all, ONE);
+    // 요청별 기록이 없던 예전 버전
+    e.write(".copilot/session-state/old/events.jsonl", &shutdown);
+    assert_eq!(e.get(Source::Copilot).usage.all, t(1400, 600, 0, 100));
+}
+
+#[test]
+fn qwen_does_not_count_the_same_request_twice() {
+    let e = Env::new();
+    let chat = |id: &str, ts: &str| {
+        format!(
+            r#"{{"uuid":"{id}","timestamp":"{ts}","type":"assistant","model":"q","usageMetadata":{{"promptTokenCount":1000,"candidatesTokenCount":50,"thoughtsTokenCount":20,"cachedContentTokenCount":300,"totalTokenCount":1050}}}}"#
+        ) + "\n"
+    };
+    e.write(
+        ".qwen/projects/p/chats/s.jsonl",
+        &(chat("old", "2026-01-01T00:00:00Z") + &chat("new", "2026-02-01T00:00:05Z")),
+    );
+    e.write(
+        ".qwen/usage/token-usage-2026-02.jsonl",
+        "{\"id\":\"r\",\"timestamp\":\"2026-02-01T00:00:05Z\",\"model\":\"q\",\"inputTokens\":1000,\"outputTokens\":50,\"cachedTokens\":300,\"thoughtsTokens\":20,\"totalTokens\":1050}\n",
+    );
+    assert_eq!(e.get(Source::Qwen).usage.all, t(1400, 600, 0, 100));
+}
+
+#[test]
+fn kimi_new_and_old_versions() {
+    let e = Env::new();
+    e.write(
+        ".kimi-code/sessions/w/session_1/agents/main/wire.jsonl",
+        "{\"type\":\"usage.record\",\"model\":\"k\",\"usage\":{\"inputOther\":700,\"output\":50,\"inputCacheRead\":300,\"inputCacheCreation\":0},\"usageScope\":\"turn\",\"time\":1767225600000}\n",
+    );
+    assert_eq!(e.get(Source::Kimi).usage.all, ONE);
+    e.write(
+        ".kimi/sessions/w/s/wire.jsonl",
+        "{\"timestamp\":1760000000.5,\"message\":{\"type\":\"StatusUpdate\",\"payload\":{\"token_usage\":{\"input_other\":1,\"output\":2,\"input_cache_read\":3,\"input_cache_creation\":4}}}}\n",
+    );
+    assert_eq!(e.get(Source::Kimi).usage.all, t(701, 303, 4, 52));
+}
+
+#[test]
+fn cline_messages() {
+    let e = Env::new();
+    e.write(
+        ".cline/data/sessions/s/s.messages.json",
+        r#"{"sessionId":"s","messages":[{"id":"u","role":"user","ts":1},{"id":"a","role":"assistant","ts":1767225600000,"modelInfo":{"id":"m"},"metrics":{"inputTokens":1000,"outputTokens":50,"cacheReadTokens":300,"cacheWriteTokens":0}}]}"#,
+    );
+    assert_eq!(e.get(Source::Cline).usage.all, ONE);
+}
+
+#[test]
+fn pi_and_openclaw_share_a_format() {
+    let e = Env::new();
+    let line = r#"{"type":"message","id":"a","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","model":"m","usage":{"input":700,"output":50,"cacheRead":300,"cacheWrite":0},"timestamp":1767225600000}}"#;
+    // 분기한 대화에는 같은 응답이 복사된다.
+    e.write(".pi/agent/sessions/--w--/1_a.jsonl", &format!("{line}\n"));
+    e.write(".pi/agent/sessions/--w--/2_b.jsonl", &format!("{line}\n"));
+    assert_eq!(e.get(Source::Pi).usage.all, ONE);
+
+    let dir = e.dir.path().join("home/.openclaw/agents/main/agent");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("openclaw-agent.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE transcript_events(session_id TEXT, seq INT, event_json TEXT, created_at INT, event_zstd BLOB)",
+    )
+    .unwrap();
+    db.execute("INSERT INTO transcript_events VALUES('s',1,?1,1767225600000,NULL)", [line]).unwrap();
+    assert_eq!(e.get(Source::OpenClaw).usage.all, ONE);
+}
+
+#[test]
+fn kilo_uses_the_opencode_format() {
+    let e = Env::new();
+    let dir = e.dir.path().join("home/.local/share/kilo");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("kilo.db")).unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE message(id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT);
+           INSERT INTO message VALUES('a','s',1,2,'{"role":"assistant","modelID":"m","providerID":"p","time":{"created":1767225600000,"completed":1767225601000},"tokens":{"input":700,"output":30,"reasoning":20,"cache":{"read":300,"write":0}}}');"#,
+    )
+    .unwrap();
+    assert_eq!(e.get(Source::Kilo).usage.all, ONE);
+    assert!(e.scan().iter().all(|a| a.source != Source::OpenCode));
+}
+
+#[test]
+fn only_connected_agents_are_read_and_shown() {
+    let mut e = Env::new();
+    e.write(".claude/projects/p/s.jsonl", &claude("a", "2026-01-01T00:00:00Z", 5));
+    e.write(".codex/config.toml", ""); // 설치만 하고 쓰지 않음
+    e.write(".pi/agent/settings.json", "{}");
+    // 처음에는 실제로 쓴 AI만 연결한다. 예전 버전에서 숨긴 AI는 뺀다.
+    let first = e.scan();
+    assert_eq!(first.len(), 3);
+    assert_eq!(sources::in_use(&e.cfg, &first), [Source::ClaudeCode]);
+    e.cfg.hidden = vec!["claude".into()];
+    assert!(sources::in_use(&e.cfg, &first).is_empty());
+
+    // 기록이 없는 AI도 직접 연결하면 보인다.
+    e.cfg.set_connected(Source::Grok, true);
+    let shown: Vec<_> = e.scan().iter().map(|a| a.source).collect();
+    assert_eq!(shown, [Source::Grok]);
+    // 끊은 동안 쌓인 기록은 다시 연결할 때 읽는다.
+    e.append(".claude/projects/p/s.jsonl", &claude("b", "2026-01-01T00:01:00Z", 7));
+    e.scan();
+    e.cfg.set_connected(Source::ClaudeCode, true);
+    assert_eq!(e.get(Source::ClaudeCode).usage.all.output, 12);
+    e.cfg.set_connected(Source::ClaudeCode, false);
+    assert!(e.scan().iter().all(|a| a.source != Source::ClaudeCode));
 }

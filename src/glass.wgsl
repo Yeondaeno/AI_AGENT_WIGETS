@@ -188,8 +188,10 @@ fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let bn = box_normal(bq, u.body.zw, u.body_radius);
     let edge = 1.0 - clamp(-bd / 20.0, 0.0, 1.0);
     var c = backdrop(p - bn * edge * edge * 50.0);
-    c = outline(c, bd, 0.22);
-    c = shine(c, (1.0 - 0.6 * u.light) * (rim(bd, bn, 0.9) * (0.85 + 0.6 * near_pointer(p)) + rim(bd, bn, 9.0) * 0.12));
+    // 반쯤 걸친 바깥 픽셀이 안쪽보다 밝으면 둥근 모서리에 흰 점이 생긴다. 밝기를 안쪽 픽셀에 맞춘다.
+    let inner = min(bd, -0.5 / u.scale);
+    c = outline(c, inner, 0.22);
+    c = shine(c, (1.0 - 0.6 * u.light) * (rim(inner, bn, 0.9) * (0.85 + 0.6 * near_pointer(p)) + rim(inner, bn, 9.0) * 0.12));
     // 테두리는 덜 비쳐서 창의 윤곽이 어떤 배경에서도 보인다.
     var alpha = mix(u.opacity, 1.0, exp(min(bd, 0.0) / 1.5) * 0.8);
 

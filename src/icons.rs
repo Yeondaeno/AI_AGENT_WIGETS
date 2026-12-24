@@ -1,6 +1,5 @@
 //! 버튼 아이콘과 에이전트 로고.
 
-use ai_usage::model::Source;
 use eframe::egui::{
     Color32, ColorImage, Context, IconData, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextureFilter, TextureHandle, TextureOptions, Ui, Vec2, emath::Rot2, pos2, vec2,
@@ -125,24 +124,44 @@ pub fn small(ui: &mut Ui, icon: Icon, color: Color32) {
     paint(ui.painter(), r.left_center() + vec2(6.0, 0.0), 12.0, icon, color);
 }
 
-/// 에이전트 로고를 준비한다. 프로그램을 시작할 때 한 번 부른다.
+/// 연결할 수 없지만 목록에는 보여주는 AI의 로고 이름
+pub const CURSOR: &str = "cursor";
+
+/// 로고 그림들. 한 가지 색으로 된 로고(true)는 테마에 맞춰 칠한다.
+macro_rules! logos {
+    ($($id:literal $file:literal $plain:literal,)*) => {
+        [$(($id, include_bytes!(concat!("../assets/logos/", $file, ".png")).as_slice(), $plain),)*]
+    };
+}
+
+const LOGOS: [(&str, &[u8], bool); 15] = logos![
+    "claude" "claude" false,
+    "cowork" "claude" false,
+    "codex" "chatgpt" true,
+    "gemini" "gemini" false,
+    "opencode" "opencode" true,
+    "grok" "grok" true,
+    "hermes" "hermes" true,
+    "copilot" "copilot" true,
+    "qwen" "qwen" true,
+    "kimi" "kimi" true,
+    "kilo" "kilo" true,
+    "cline" "cline" true,
+    "pi" "pi" true,
+    "openclaw" "openclaw" false,
+    "cursor" "cursor" true,
+];
+
+/// 로고를 준비한다. 프로그램을 시작할 때 한 번 부른다.
 pub fn load_logos(ctx: &Context) {
-    let claude = include_bytes!("../assets/logos/claude.png").as_slice();
-    let files = [
-        (Source::ClaudeCode, claude),
-        (Source::Cowork, claude),
-        (Source::Codex, include_bytes!("../assets/logos/chatgpt.png")),
-        (Source::Gemini, include_bytes!("../assets/logos/gemini.png")),
-        (Source::OpenCode, include_bytes!("../assets/logos/opencode.png")),
-    ];
-    for (source, bytes) in files {
-        let logo = texture(ctx, source.id(), &crate::platform::png(bytes));
-        ctx.data_mut(|d| d.insert_temp(logo_id(source), logo));
+    for (id, bytes, plain) in LOGOS {
+        let logo = texture(ctx, id, &crate::platform::png(bytes));
+        ctx.data_mut(|d| d.insert_temp(logo_id(id), (logo, plain)));
     }
 }
 
-fn logo_id(source: Source) -> Id {
-    Id::unique(("logo", source.id()))
+fn logo_id(id: &str) -> Id {
+    Id::unique(("logo", id))
 }
 
 /// 작게 줄여도 깨지지 않는 그림
@@ -153,23 +172,19 @@ pub fn texture(ctx: &Context, name: &str, icon: &IconData) -> TextureHandle {
     ctx.load_texture(name, image, smooth)
 }
 
-/// 에이전트 로고
-pub fn logo(p: &Painter, source: Source, rect: Rect, alpha: f32) {
-    if let Some(t) = p.ctx().data(|d| d.get_temp::<TextureHandle>(logo_id(source))) {
+/// AI 로고. `id`는 `Source::id` 값이나 `CURSOR`
+pub fn logo(p: &Painter, id: &str, rect: Rect, alpha: f32) {
+    if let Some((t, plain)) = p.ctx().data(|d| d.get_temp::<(TextureHandle, bool)>(logo_id(id))) {
         let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-        // 한 가지 색으로 된 로고는 테마에 맞춰 칠한다.
-        let tint = match source {
-            Source::Codex | Source::OpenCode => crate::theme::of(p.ctx()).text,
-            _ => Color32::WHITE,
-        };
+        let tint = if plain { crate::theme::of(p.ctx()).text } else { Color32::WHITE };
         p.image(t.id(), rect, whole, tint.gamma_multiply(alpha));
     }
 }
 
 /// 이름 앞에 놓는 로고
-pub fn agent(ui: &mut Ui, source: Source) {
+pub fn agent(ui: &mut Ui, id: &str) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-    logo(ui.painter(), source, r.shrink(1.0), 1.0);
+    logo(ui.painter(), id, r.shrink(1.0), 1.0);
 }
 
 /// 각도는 한 바퀴를 1로 센다. 0은 3시 방향이고 시계 방향으로 커진다.

@@ -108,7 +108,7 @@ pub fn set_autostart(on: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 유리 모양을 직접 그리므로 Windows 11이 덧씌우는 둥근 모서리와 테두리를 끈다.
+/// 유리 모양을 직접 그리므로 Windows가 덧씌우는 그림자, 둥근 모서리, 테두리를 끈다.
 #[cfg(windows)]
 pub fn plain_frame(cc: &eframe::CreationContext<'_>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};

@@ -43,6 +43,9 @@ pub fn scan(store: &Store, cfg: &Config, errors: &mut Vec<String>) {
     for dir in paths::claude_dirs(cfg) {
         scan_projects(store, Source::ClaudeCode, &dir.join("projects"), errors);
     }
+}
+
+pub fn scan_cowork(store: &Store, cfg: &Config, errors: &mut Vec<String>) {
     for dir in paths::cowork_project_dirs(cfg) {
         scan_projects(store, Source::Cowork, &dir, errors);
     }

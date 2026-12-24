@@ -1,18 +1,26 @@
 //! 에이전트별 로그 파서와 전체 스캔.
 
 pub mod claude;
+pub mod cline;
 pub mod codex;
+pub mod copilot;
 pub mod gemini;
+pub mod grok;
+pub mod hermes;
+pub mod kimi;
 pub mod opencode;
+pub mod pi;
+pub mod qwen;
 
 use crate::config::Config;
-use crate::model::{Limit, Source, Tokens};
+use crate::model::{Event, Limit, Source, Tokens};
 use crate::paths;
 use crate::store::{FileState, Periods, Store, Usage};
 use anyhow::Result;
+use rusqlite::{Connection, OpenFlags};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// 화면에 보여줄 에이전트 하나의 정보.
 #[derive(Clone, Debug)]
@@ -35,13 +43,59 @@ impl AgentReport {
     }
 }
 
-/// 모든 에이전트의 새 기록을 장부에 반영한다. 읽지 못한 항목은 건너뛰고 이유를 모아 돌려준다.
+/// 이 PC에 기록이나 데이터 폴더가 있는지
+pub fn found(cfg: &Config, source: Source) -> bool {
+    !match source {
+        Source::ClaudeCode => paths::claude_dirs(cfg),
+        Source::Cowork => paths::cowork_project_dirs(cfg),
+        Source::Codex => paths::codex_dirs(cfg),
+        Source::Gemini => paths::gemini_dirs(cfg),
+        Source::OpenCode => paths::opencode_dirs(cfg),
+        Source::Grok => paths::grok_dirs(cfg),
+        Source::Hermes => paths::hermes_dirs(cfg),
+        Source::Copilot => paths::copilot_dirs(cfg),
+        Source::Qwen => paths::qwen_dirs(cfg),
+        Source::Kimi => paths::kimi_dirs(cfg),
+        Source::Kilo => paths::kilo_dirs(cfg),
+        Source::Cline => paths::cline_dirs(cfg),
+        Source::Pi => paths::pi_dirs(cfg),
+        Source::OpenClaw => paths::openclaw_dirs(cfg),
+    }
+    .is_empty()
+}
+
+/// 처음 실행할 때 연결할 AI: 실제로 쓴 기록이 있고, 로그아웃했거나 숨겨 둔 것이 아닌 AI
+pub fn in_use(cfg: &Config, reports: &[AgentReport]) -> Vec<Source> {
+    reports
+        .iter()
+        .filter(|a| a.lifetime().total() > 0 || !a.limits.is_empty())
+        .filter(|a| !a.logged_out && !cfg.hidden.iter().any(|id| id == a.source.id()))
+        .map(|a| a.source)
+        .collect()
+}
+
+/// 연결한 에이전트의 새 기록을 장부에 반영한다. 읽지 못한 항목은 건너뛰고 이유를 모아 돌려준다.
 pub fn scan(store: &Store, cfg: &Config) -> Vec<String> {
     let mut errors = Vec::new();
-    claude::scan(store, cfg, &mut errors);
-    codex::scan(store, cfg, &mut errors);
-    gemini::scan(store, cfg, &mut errors);
-    opencode::scan(store, cfg, &mut errors);
+    for source in Source::ALL.into_iter().filter(|s| cfg.is_connected(*s)) {
+        let scan = match source {
+            Source::ClaudeCode => claude::scan,
+            Source::Cowork => claude::scan_cowork,
+            Source::Codex => codex::scan,
+            Source::Gemini => gemini::scan,
+            Source::OpenCode => opencode::scan,
+            Source::Grok => grok::scan,
+            Source::Hermes => hermes::scan,
+            Source::Copilot => copilot::scan,
+            Source::Qwen => qwen::scan,
+            Source::Kimi => kimi::scan,
+            Source::Kilo => opencode::scan_kilo,
+            Source::Cline => cline::scan,
+            Source::Pi => pi::scan,
+            Source::OpenClaw => pi::scan_openclaw,
+        };
+        scan(store, cfg, &mut errors);
+    }
     errors
 }
 
@@ -49,17 +103,11 @@ pub fn report(store: &Store, cfg: &Config, now: i64) -> Result<Vec<AgentReport>>
     let mut usage = store.usage(Periods::local_now())?;
     let mut limits = store.limits(now)?;
     let mut out = Vec::new();
-    for source in Source::ALL {
-        let installed = match source {
-            Source::ClaudeCode => !paths::claude_dirs(cfg).is_empty(),
-            Source::Cowork => false,
-            Source::Codex => !paths::codex_dirs(cfg).is_empty(),
-            Source::Gemini => !paths::gemini_dirs(cfg).is_empty(),
-            Source::OpenCode => !paths::opencode_dirs(cfg).is_empty(),
-        };
+    for source in Source::ALL.into_iter().filter(|s| cfg.is_connected(*s)) {
         let u = usage.remove(&source);
         let l = limits.remove(&source).unwrap_or_default();
-        if !installed && u.is_none() && l.is_empty() {
+        // 직접 연결한 AI는 기록이 아직 없어도 보여준다.
+        if cfg.connected.is_none() && !found(cfg, source) && u.is_none() && l.is_empty() {
             continue;
         }
         let recovered = match source {
@@ -100,6 +148,56 @@ fn changed(store: &Store, path: &Path) -> Result<Option<(FileState, FileState)>>
     Ok(Some((now, old)))
 }
 
+/// 뒤에 줄이 덧붙기만 하는 JSONL 파일에서 새로 생긴 줄만 읽는다.
+fn scan_lines(
+    store: &Store,
+    source: Source,
+    path: &Path,
+    parse: impl Fn(&[u8]) -> Option<Event>,
+) -> Result<()> {
+    let Some((mut now, old)) = changed(store, path)? else { return Ok(()) };
+    let start = if now.size >= old.offset { old.offset } else { 0 };
+    store.transaction(|store| {
+        now.offset = read_lines(path, start, |line| match parse(line) {
+            Some(e) => store.add_event(source, &e),
+            None => Ok(()),
+        })?;
+        store.set_file_state(&path.to_string_lossy(), &now)
+    })
+}
+
+/// 다른 프로그램의 DB는 읽기 전용으로 연다.
+fn open_db(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_secs(2))?;
+    Ok(db)
+}
+
+fn has_table(db: &Connection, name: &str) -> Result<bool> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)";
+    Ok(db.query_row(sql, [name], |r| r.get(0))?)
+}
+
+/// `changed`와 같지만, 새 내용이 먼저 쌓이는 `-wal` 파일도 함께 본다.
+fn db_changed(store: &Store, path: &Path) -> Result<Option<(FileState, FileState)>> {
+    let mut now = FileState::default();
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    for (file, needed) in [(path, true), (Path::new(&wal), false)] {
+        match file.metadata() {
+            Ok(md) => {
+                let time = md.modified()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                now.size += md.len();
+                now.mtime = now.mtime.max(time);
+            }
+            Err(e) if needed => return Err(e.into()),
+            Err(_) => {}
+        }
+    }
+    let old = store.file_state(&path.to_string_lossy())?.unwrap_or_default();
+    Ok((old.size != now.size || old.mtime != now.mtime).then_some((now, old)))
+}
+
 /// `offset`부터 완성된 줄만 읽고, 다음에 이어 읽을 위치를 돌려준다.
 /// 에이전트가 아직 쓰고 있는 마지막 줄은 다음 스캔 때 읽는다.
 fn read_lines(path: &Path, offset: u64, mut f: impl FnMut(&[u8]) -> Result<()>) -> Result<u64> {
@@ -122,8 +220,12 @@ fn lines(mut r: impl BufRead, mut offset: u64, f: &mut impl FnMut(&[u8]) -> Resu
 }
 
 fn read_zst(path: &Path) -> Result<Vec<u8>> {
+    unzstd(BufReader::new(std::fs::File::open(path)?))
+}
+
+fn unzstd(data: impl Read) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    ruzstd::decoding::StreamingDecoder::new(BufReader::new(std::fs::File::open(path)?))
+    ruzstd::decoding::StreamingDecoder::new(data)
         .map_err(|e| anyhow::anyhow!("압축 해제 실패: {e}"))?
         .read_to_end(&mut out)?;
     Ok(out)

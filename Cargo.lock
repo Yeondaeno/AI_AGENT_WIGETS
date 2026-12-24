@@ -52,6 +52,7 @@ dependencies = [
  "tray-icon",
  "walkdir",
  "windows-sys 0.101.0",
+ "winit",
  "winresource",
  "xxhash-rust",
 ]
