@@ -88,6 +88,11 @@ jobs:
           name: ai-usage-widget-windows
           path: ai-usage-widget
       - run: zip -r ai-usage-widget-windows.zip ai-usage-widget
-      - run: gh release create "$GITHUB_REF_NAME" ai-usage-widget-windows.zip --repo "$GITHUB_REPOSITORY" --generate-notes
+      # GitHub 화면에서 릴리즈를 만들면 이미 있으므로 파일만 첨부하고, 태그만 올렸다면 새로 만든다.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" ai-usage-widget-windows.zip --clobber
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

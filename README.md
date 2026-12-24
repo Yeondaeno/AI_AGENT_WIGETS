@@ -8,7 +8,7 @@
 
 ## 설치 (Windows)
 
-1. GitHub의 **Actions** 탭에서 가장 최근의 성공한 `build`를 열고, 아래쪽 Artifacts에서 `ai-usage-widget-windows`를 내려받습니다.
+1. [최신 릴리즈](https://github.com/Yeondaeno/AI_AGENT_WIGETS/releases/latest)에서 `ai-usage-widget-windows.zip`을 내려받습니다.
 2. 원하는 폴더에 압축을 풉니다. 두 exe 파일은 같은 폴더에 두세요.
 3. `ai-usage-widget.exe`를 실행합니다.
 
