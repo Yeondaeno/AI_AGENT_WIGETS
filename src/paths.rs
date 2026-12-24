@@ -53,24 +53,28 @@ pub fn claude_dirs(cfg: &Config) -> Vec<PathBuf> {
     existing(dirs)
 }
 
-/// Claude 데스크톱 앱의 Cowork 세션 안에 있는 `.claude/projects` 폴더들.
-pub fn cowork_project_dirs(cfg: &Config) -> Vec<PathBuf> {
-    let mut bases = Vec::new();
-    for h in homes(cfg) {
-        bases.push(h.join("AppData/Roaming/Claude"));
-        bases.push(h.join("Library/Application Support/Claude"));
-        bases.push(h.join(".config/Claude"));
-        // Microsoft Store(MSIX) 설치본은 가상화된 위치에 저장한다.
-        if let Ok(rd) = std::fs::read_dir(h.join("AppData/Local/Packages")) {
-            for e in rd.flatten() {
-                if e.file_name().to_string_lossy().starts_with("Claude_") {
-                    bases.push(e.path().join("LocalCache/Roaming/Claude"));
-                }
+/// Claude 데스크톱 앱의 데이터 폴더들.
+pub fn claude_app_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        home.join("AppData/Roaming/Claude"),
+        home.join("Library/Application Support/Claude"),
+        home.join(".config/Claude"),
+    ];
+    // Microsoft Store(MSIX) 설치본은 가상화된 위치에 저장한다.
+    if let Ok(rd) = std::fs::read_dir(home.join("AppData/Local/Packages")) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("Claude_") {
+                dirs.push(e.path().join("LocalCache/Roaming/Claude"));
             }
         }
     }
+    existing(dirs)
+}
+
+/// Cowork 세션 안에 있는 `.claude/projects` 폴더들.
+pub fn cowork_project_dirs(cfg: &Config) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for base in existing(bases) {
+    for base in homes(cfg).iter().flat_map(|h| claude_app_dirs(h)) {
         for sub in ["local-agent-mode-sessions", "claude-code-sessions"] {
             find_claude_projects(&base.join(sub), 6, &mut found);
         }

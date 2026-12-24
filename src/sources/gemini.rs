@@ -13,6 +13,20 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
+/// 로그인하지 않은 것이 확실하면 true. 인증 파일은 있는지만 보고 내용은 읽지 않는다.
+pub fn logged_out(cfg: &Config) -> bool {
+    let keys = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA"];
+    !super::env_set(&keys)
+        && paths::gemini_dirs(cfg).iter().filter_map(|tmp| tmp.parent()).all(|d| {
+            // 로그인 방법을 골랐다면 인증 정보가 운영체제 보관함에 있을 수 있다.
+            let settings = std::fs::read_to_string(d.join("settings.json")).unwrap_or_default();
+            let files = ["oauth_creds.json", "gemini-credentials.json", ".env"];
+            !files.iter().any(|f| d.join(f).exists())
+                && !settings.contains("selectedType")
+                && !settings.contains("selectedAuthType")
+        })
+}
+
 #[derive(Deserialize)]
 struct Message {
     id: Option<String>,

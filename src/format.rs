@@ -1,6 +1,6 @@
 //! 숫자와 시간을 한국어로 읽기 쉽게 바꾼다.
 
-/// 1234567 → "123만", 1234567890 → "12.3억"
+/// 1234567 → "123만", 1234567890 → "12.3억", 140000 → "14만"
 pub fn tokens(n: u64) -> String {
     const MAN: u64 = 10_000;
     const EOK: u64 = 100_000_000;
@@ -8,7 +8,7 @@ pub fn tokens(n: u64) -> String {
     let scaled = |unit: u64, name: &str| {
         // 반올림 대신 버림: "실제보다 많이 썼다"고 보이지 않게 한다.
         let tenths = n / (unit / 10);
-        if tenths < 1000 {
+        if tenths < 1000 && !tenths.is_multiple_of(10) {
             format!("{}.{}{name}", tenths / 10, tenths % 10)
         } else {
             format!("{}{name}", commas(tenths / 10))
@@ -82,6 +82,7 @@ mod tests {
         assert_eq!(tokens(0), "0");
         assert_eq!(tokens(9_999), "9,999");
         assert_eq!(tokens(12_345), "1.2만");
+        assert_eq!(tokens(140_000), "14만");
         assert_eq!(tokens(12_345_678), "1,234만");
         assert_eq!(tokens(99_999_999), "9,999만");
         assert_eq!(tokens(1_234_567_890), "12.3억");

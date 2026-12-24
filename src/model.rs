@@ -34,7 +34,7 @@ impl Source {
         match self {
             Source::ClaudeCode => "Claude Code",
             Source::Cowork => "Claude Cowork",
-            Source::Codex => "Codex",
+            Source::Codex => "ChatGPT",
             Source::Gemini => "Gemini CLI",
             Source::OpenCode => "OpenCode",
         }

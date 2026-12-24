@@ -20,7 +20,9 @@ impl Env {
         // 테스트를 실행하는 PC의 실제 기록이 섞이지 않게 기본 홈을 없는 폴더로 돌린다.
         unsafe {
             std::env::set_var("AI_USAGE_HOME", "/nonexistent-ai-usage-home");
-            for v in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_DATA_DIR", "XDG_DATA_HOME"] {
+            let dirs = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_DATA_DIR", "XDG_DATA_HOME"];
+            let keys = ["OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
+            for v in dirs.iter().chain(&keys) {
                 std::env::remove_var(v);
             }
         }
@@ -250,4 +252,21 @@ fn nothing_installed_shows_nothing() {
     let e = Env::new();
     assert!(e.scan().is_empty());
     assert!(!Path::new("/nonexistent-ai-usage-home").exists());
+}
+
+#[test]
+fn detects_logged_out_only_when_certain() {
+    let e = Env::new();
+    e.write(".codex/config.toml", "model = \"m\"\n");
+    e.write(".gemini/tmp/x/logs.json", "[]");
+    assert!(e.get(Source::Codex).logged_out);
+    assert!(e.get(Source::Gemini).logged_out);
+    // 로그인 정보를 운영체제 보관함에 두는 설정이면 알 수 없으므로 숨기지 않는다.
+    e.write(".codex/config.toml", "cli_auth_credentials_store = \"keyring\"\n");
+    e.write(".gemini/settings.json", r#"{"security":{"auth":{"selectedType":"oauth-personal"}}}"#);
+    assert!(!e.get(Source::Codex).logged_out);
+    assert!(!e.get(Source::Gemini).logged_out);
+    e.write(".codex/config.toml", "");
+    e.write(".codex/auth.json", "{}");
+    assert!(!e.get(Source::Codex).logged_out);
 }

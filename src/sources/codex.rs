@@ -13,6 +13,17 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// 로그인하지 않은 것이 확실하면 true. 인증 파일은 있는지만 보고 내용은 읽지 않는다.
+pub fn logged_out(cfg: &Config) -> bool {
+    // 로그인 정보를 다른 곳에 두거나 다른 서비스에 연결하면 파일만으로는 알 수 없다.
+    let elsewhere = ["cli_auth_credentials_store", "model_provider"];
+    !super::env_set(&["OPENAI_API_KEY", "CODEX_API_KEY"])
+        && paths::codex_dirs(cfg).iter().all(|d| {
+            let config = std::fs::read_to_string(d.join("config.toml")).unwrap_or_default();
+            !d.join("auth.json").exists() && !elsewhere.iter().any(|k| config.contains(k))
+        })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Raw {

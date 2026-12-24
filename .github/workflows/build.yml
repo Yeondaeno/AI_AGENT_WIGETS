@@ -40,29 +40,23 @@ jobs:
           echo "$json" | powershell -NoProfile -Command "$cmd" | tee ps.txt
           grep -q "77%" bash.txt && grep -q "77%" ps.txt
 
+      # 실제 Claude Code로 찾기와 로그인 판별을 확인한다. (npm 설치본, 데스크톱 앱에 든 실행 파일)
+      - name: Claude Code 찾기 확인
+        run: |
+          cli="$PWD/target/release/ai-usage-cli.exe"
+          check() { "$cli" claude-limits 2>&1 | tee out.txt || true; grep -q "$1" out.txt; }
+          PATH=/usr/bin:/c/Windows/System32 check "찾지 못해"
+          npm install -g @anthropic-ai/claude-code
+          check "로그인해야"
+          exe=$(find "$(npm root -g)/@anthropic-ai/claude-code" -name claude.exe | head -1)
+          bundle="$LOCALAPPDATA/Packages/Claude_test/LocalCache/Roaming/Claude/claude-code/2.1.1"
+          mkdir -p "$bundle" && cp "$exe" "$bundle/"
+          npm uninstall -g @anthropic-ai/claude-code
+          PATH=/usr/bin:/c/Windows/System32 check "로그인해야"
+
       - name: 위젯 실행 확인
         shell: pwsh
-        run: |
-          $dir = "$HOME\.codex\sessions"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          $ts = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $u = '{"input_tokens":1234567,"cached_input_tokens":1000000,"output_tokens":4567}'
-          $line = '{"timestamp":"' + $ts + '","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":' + $u + ',"last_token_usage":' + $u + '},"rate_limits":{"primary":{"used_percent":80,"window_minutes":300,"resets_at":4102444800}}}}'
-          [IO.File]::WriteAllText("$dir\rollout-1.jsonl", $line + "`n")
-          $p = Start-Process target\release\ai-usage-widget.exe -PassThru -RedirectStandardError widget.log
-          Start-Sleep 15
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
-          New-Item -ItemType Directory -Force smoke | Out-Null
-          $img.Save("$PWD\smoke\screen.png")
-          Copy-Item widget.log smoke
-          Get-Content widget.log
-          if ($p.HasExited) { throw "위젯이 종료됨: $($p.ExitCode)" }
-          $p.Refresh()
-          if ($p.MainWindowTitle -ne "AI 사용량") { throw "창이 보이지 않음: '$($p.MainWindowTitle)'" }
-          Stop-Process $p
+        run: .github/smoke.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

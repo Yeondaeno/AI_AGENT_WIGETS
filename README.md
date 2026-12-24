@@ -1,8 +1,10 @@
-# AI 사용량 위젯
+# <img src="assets/icon-256.png" width="36" alt=""> AI 사용량 위젯
 
 내 PC에서 쓰는 AI 코딩 에이전트의 **남은 사용량**과 **지금까지 쓴 토큰**을 바탕화면에 보여주는 작은 프로그램입니다. Rust로 만들었습니다.
 
-<img src="docs/screenshot.png" width="320" alt="위젯 화면(예시 데이터)">
+<img src="docs/screenshot.png" width="328" alt="자세히 보기, 다크 테마(예시 데이터)"> <img src="docs/light.png" width="328" alt="자세히 보기, 라이트 테마(예시 데이터)">
+
+<img src="docs/donut.png" width="224" alt="도넛으로 작게 보기(예시 데이터)"> <img src="docs/mini.png" width="138" alt="아주 작게 보기(예시 데이터)">
 
 *예시 데이터로 찍은 화면입니다.*
 
@@ -25,7 +27,14 @@ cargo build --release
 - 빈 곳이나 카드를 끌면 창이 움직입니다. 위치는 기억됩니다.
 - 카드를 누르면 입력·출력·캐시·모델별 사용량이 펼쳐집니다.
 - 숫자에 마우스를 올리면 정확한 토큰 수가 나옵니다.
-- 위쪽 버튼: 새로고침, 항상 위에 표시, 설정(자동 실행·Claude 상태줄 연동), 최소화, 닫기
+- 위쪽 버튼: 새로고침, 항상 위에 표시, 아주 작게 보기, 도넛으로 작게 보기, 설정, 최소화, 닫기
+- **작게 보기**에서는 남은 사용량이 도넛 그래프로 나옵니다. 도넛에 마우스를 올리면 초기화 시각이 보이고, 카드를 누르면 자세히 보기로 돌아갑니다.
+- **아주 작게 보기**에서는 AI마다 로고, 링, 퍼센트만 나옵니다. 5시간과 주간 한도 중 **더 적게 남은 쪽**을 보여줍니다. 끌면 옮겨지고, 누르면 원래 크기로 돌아옵니다. 트레이 아이콘을 오른쪽 클릭해 **크게 보기**를 눌러도 됩니다.
+- **닫기**를 눌러도 끝나지 않고 작업 표시줄 오른쪽 트레이에 남습니다. 트레이 아이콘을 누르거나 위젯을 다시 실행하면 창이 나타납니다. 아이콘이 안 보이면 `^`를 눌러 보세요. 완전히 끝내려면 트레이 아이콘을 오른쪽 클릭해 **종료**를 누릅니다.
+- **설정**에서 보고 싶은 AI만 고를 수 있습니다. `로그인 안 된 AI 숨기기`를 켜면 로그인하지 않은 것이 확실한 Claude Code, ChatGPT, Gemini CLI가 자동으로 숨습니다. 숨긴 동안에도 토큰은 계속 기록됩니다.
+- 설정의 **화면 테마**에서 자동, 라이트, 다크 중 하나를 고릅니다. 자동은 Windows의 앱 모드를 따라갑니다.
+- 키보드로도 쓸 수 있습니다. `Tab`으로 옮기고 `Space`로 누르며, `Esc`는 설정을 닫습니다. 투명도는 좌우 화살표로 조절합니다.
+- 설정의 **유리 투명도**로 바탕화면이 비치는 정도를 조절합니다. Windows 설정에서 `애니메이션 효과`를 끄면 위젯의 움직임도 꺼집니다.
 
 ## 무엇을 볼 수 있나
 
@@ -33,7 +42,7 @@ cargo build --release
 | - | - | - |
 | Claude Code (CLI, 데스크톱 앱의 Code 탭, IDE) | O | O (구독 계정) |
 | Claude Cowork (데스크톱 앱) | O | Claude Code와 한도 공유 |
-| Codex (CLI, 데스크톱 앱, IDE) | O | O (ChatGPT 구독 계정) |
+| ChatGPT (Codex CLI, 데스크톱 앱, IDE) | O | O (구독 계정) |
 | Gemini CLI | O | X (CLI가 PC에 기록하지 않음) |
 | OpenCode | O | X (연결한 서비스마다 다름) |
 
@@ -45,7 +54,7 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 
 - **Claude Code**는 30일이 지난 기록을 지웁니다. 지워진 만큼은 Claude Code의 통계 파일(`stats-cache.json`)로 계산해 `삭제된 로그 (추정)`으로 표시합니다.
 - **Gemini CLI**도 기본 설정에서 30일이 지나면 지웁니다. 지워진 만큼은 알 수 없습니다.
-- **Codex**는 2025년 9월 이전 버전의 기록에 토큰 수가 없습니다.
+- **ChatGPT(Codex)**는 2025년 9월 이전 버전의 기록에 토큰 수가 없습니다.
 
 위젯이 한 번 읽은 기록은 따로 보관하므로, 설치한 뒤에는 원본이 지워져도 누적량이 줄지 않습니다.
 
@@ -55,24 +64,30 @@ claude.ai나 ChatGPT의 **일반 채팅**은 토큰 수가 PC에 저장되지 �
 
 ### 남은 사용량을 확인하는 방법
 
-- **Claude**: 5분마다 설치된 Claude Code에 `/usage`를 물어봅니다. 토큰을 쓰지 않는 명령입니다. 데스크톱 앱만 쓴다면 [Claude Code CLI](https://code.claude.com/docs/en/setup)를 설치하고 한 번 로그인해야 합니다. 설정에서 **상태줄 연동**을 켜면 터미널에서 쓰는 동안 바로 갱신됩니다.
-- **Codex**: Codex가 응답을 받을 때마다 기록하는 값을 읽습니다. 그래서 마지막으로 Codex를 쓴 시점의 값이며, 카드에 `n분 전 기준`으로 표시됩니다.
+- **Claude**: 5분마다 PC에 있는 Claude Code에 `/usage`를 물어봅니다. 토큰을 쓰지 않는 명령입니다. 데스크톱 앱에 들어 있는 Claude Code도 사용하므로 따로 설치하지 않아도 되지만, 앱 로그인과는 별개라 **처음 한 번 로그인**해야 합니다. 카드에 `Claude Code 로그인` 버튼이 보이면 누르고 브라우저에서 마치세요. 설정에서 **상태줄 연동**을 켜면 터미널에서 쓰는 동안 바로 갱신됩니다.
+- **ChatGPT**: Codex가 응답을 받을 때마다 기록하는 값을 읽습니다. 그래서 마지막으로 Codex를 쓴 시점의 값이며, 카드에 `n분 전 기준`으로 표시됩니다.
 
 ## 개인정보
 
 - 위젯은 인터넷에 접속하지 않습니다. `/usage` 확인은 설치된 Claude Code가 직접 합니다.
-- 로그인 토큰이나 API 키를 읽지 않습니다.
+- 로그인 토큰이나 API 키를 읽지 않습니다. 로그인 여부는 인증 파일이 있는지만 보거나 Claude Code에 물어서 확인합니다.
 - 대화 내용은 저장하지 않습니다. 시각, 모델 이름, 토큰 수만 보관합니다.
 
 ## 설정 파일
 
-`%LOCALAPPDATA%\ai-usage-widget\config.json` (핀 버튼을 한 번 누르면 만들어집니다. 고친 뒤 위젯을 다시 실행하세요.)
+`%LOCALAPPDATA%\ai-usage-widget\config.json` (설정을 한 번 바꾸면 만들어집니다. 고친 뒤 위젯을 다시 실행하세요.)
 
 | 항목 | 기본값 | 뜻 |
 | - | - | - |
 | `query_claude_usage` | `true` | Claude 남은 사용량 자동 확인 |
 | `claude_query_minutes` | `5` | 확인 간격(분) |
 | `scan_seconds` | `30` | 기록을 다시 읽는 간격(초) |
+| `compact` | `false` | 도넛으로 작게 보기 |
+| `mini` | `false` | 아주 작게 보기 |
+| `theme` | `"system"` | 화면 테마. `"system"`(Windows 설정), `"light"`, `"dark"` |
+| `transparency` | `0.12` | 유리가 비치는 정도(0~0.45) |
+| `hidden` | `[]` | 숨길 AI. `claude`, `cowork`, `codex`(ChatGPT), `gemini`, `opencode` |
+| `hide_logged_out` | `false` | 로그인 안 된 AI 숨기기 |
 | `extra_homes` | `[]` | 추가로 읽을 홈 폴더. WSL 예: `["\\\\wsl$\\Ubuntu\\home\\me"]` |
 
 ## 터미널에서 보기
@@ -90,6 +105,14 @@ ai-usage-cli report --json
 | `src/sources/` | 에이전트별 기록 읽기 |
 | `src/store.rs` | 읽은 기록을 보관하는 장부(SQLite) |
 | `src/claude_limits.rs`, `src/statusline.rs` | Claude 남은 사용량 |
-| `src/ui.rs`, `src/worker.rs`, `src/platform.rs` | 위젯 화면, 백그라운드 작업, 운영체제별 처리 |
+| `src/ui.rs`, `src/icons.rs` | 위젯 화면과 아이콘 |
+| `assets/` | 아이콘, 로고, 글꼴. 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)를 줄인 것으로 OFL 1.1을 따릅니다 |
+| `src/glass.rs`, `src/glass.wgsl`, `src/motion.rs` | 리퀴드 글래스 효과와 애니메이션 |
+| `src/theme.rs` | 라이트와 다크 테마의 색 |
+| `src/worker.rs`, `src/tray.rs`, `src/platform.rs` | 백그라운드 작업, 트레이, 운영체제별 처리 |
 | `src/bin/ai-usage-cli.rs` | 터미널용 프로그램 |
 | `tests/scan.rs` | 가짜 기록으로 계산이 맞는지 확인하는 테스트 |
+
+## 상표
+
+Claude, ChatGPT, Gemini, OpenCode의 이름과 로고는 각 회사의 상표이며 AI를 구분하는 용도로만 썼습니다. 이 프로그램은 각 회사가 만들거나 보증한 것이 아닙니다.
