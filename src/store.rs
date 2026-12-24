@@ -145,6 +145,14 @@ impl Store {
             .optional()?)
     }
 
+    /// `dir` 아래에서 읽었던 파일들의 경로와 파서 상태
+    pub fn parser_states(&self, dir: &str) -> Result<Vec<(String, String)>> {
+        let mut st =
+            self.conn.prepare_cached("SELECT path,parser FROM files WHERE substr(path,1,length(?1))=?1")?;
+        let rows = st.query_map([dir], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn set_file_state(&self, path: &str, s: &FileState) -> Result<()> {
         self.conn.prepare_cached("INSERT OR REPLACE INTO files VALUES(?1,?2,?3,?4,?5)")?.execute(params![
             path,

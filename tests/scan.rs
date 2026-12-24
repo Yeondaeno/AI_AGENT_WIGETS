@@ -120,6 +120,54 @@ fn stats_cache_fills_only_the_missing_part() {
     assert_eq!(r.lifetime(), t(110, 300, 20, 1005));
 }
 
+/// Claude Code가 차례마다 적는 합계 한 줄
+fn cost(start: u64, [input, cache_read, cache_write, output]: [u64; 4]) -> String {
+    format!(
+        r#"{{"type":"cost-state","sessionId":"s","startTime":{start},"modelUsage":{{"claude-opus-5-6[1m]":{{"inputTokens":{input},"outputTokens":{output},"cacheReadInputTokens":{cache_read},"cacheCreationInputTokens":{cache_write}}}}}}}"#
+    ) + "\n"
+}
+
+#[test]
+fn claude_adds_requests_missing_from_the_transcript() {
+    let e = Env::new();
+    let a = claude("m1", "2026-01-01T03:00:00Z", 50);
+    // 하위 에이전트의 응답은 다른 파일에 있지만 합계에는 이미 들어 있다.
+    let sub = claude("sub", "2026-01-01T03:01:00Z", 50);
+    e.write(".claude/projects/p/s1/subagents/agent-1.jsonl", &sub);
+    e.write(".claude/projects/p/s1.jsonl", &a);
+    let one = e.get(Source::ClaudeCode).usage.all;
+    let both = [one.input, one.cache_read, one.cache_write, one.output];
+    // 합계가 기록과 같으면 더할 것이 없다.
+    e.append(".claude/projects/p/s1.jsonl", &cost(7, both));
+    assert_eq!(e.get(Source::ClaudeCode).usage.all, one);
+    // 대화 요약에 쓴 만큼 합계가 더 크면 그 차이만 더하고, 다시 읽어도 그대로다.
+    let more = [both[0] + 5, both[1] + 1000, both[2], both[3] + 9];
+    e.append(".claude/projects/p/s1.jsonl", &cost(7, more));
+    let want = t(one.input + 5, one.cache_read + 1000, one.cache_write, one.output + 9);
+    assert_eq!(e.get(Source::ClaudeCode).usage.all, want);
+    assert_eq!(e.get(Source::ClaudeCode).usage.all, want);
+    // 분기한 대화는 이전 응답과 합계를 물려받는다.
+    e.write(".claude/projects/p/fork.jsonl", &(a.clone() + &cost(7, more)));
+    assert_eq!(e.get(Source::ClaudeCode).usage.all, want);
+    // 처음 설치해 한꺼번에 읽어도 같다.
+    let fresh = Store::open(&e.dir.path().join("data/new.db")).unwrap();
+    assert!(sources::scan(&fresh, &e.cfg).is_empty());
+    let r = sources::report(&fresh, &e.cfg, 0).unwrap();
+    assert_eq!(r[0].usage.all, want);
+}
+
+#[test]
+fn claude_rereads_a_rewritten_transcript() {
+    let e = Env::new();
+    let path = ".claude/projects/p/s1.jsonl";
+    e.write(path, &claude("m1", "2026-01-01T03:00:00Z", 10));
+    let one = e.get(Source::ClaudeCode).usage.all.total();
+    // 파일이 새로 쓰이며 예전보다 길어지면, 크기만 봐서는 앞쪽의 새 응답을 놓친다.
+    let many: String = ["a", "b", "c"].iter().map(|id| claude(id, "2026-01-01T04:00:00Z", 10)).collect();
+    e.write(path, &many);
+    assert_eq!(e.get(Source::ClaudeCode).usage.all.total(), one * 4);
+}
+
 #[test]
 fn cowork_sessions_are_separate() {
     let e = Env::new();

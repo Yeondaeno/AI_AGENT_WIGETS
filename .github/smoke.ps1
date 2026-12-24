@@ -5,6 +5,11 @@ Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class W {
   public struct RECT { public int L, T, R, B; }
+  public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
@@ -173,6 +178,46 @@ Check "트레이 메뉴의 '위젯 열기'가 동작한다" { Shown }
 ClickButton 5; Check "다시 아주 작게 바뀐다" { Mini }
 [W]::PostMessage($tray, 0x111, [IntPtr]1001, [IntPtr]::Zero) | Out-Null
 Check "트레이 메뉴의 '크게 보기'가 동작한다" { -not (Mini) -and (Size).H -gt 150 }
+Start-Sleep 1
+
+# 작업 표시줄과 다른 프로그램 사이에서 창이 놓이는 자리
+$bar = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$shell = New-Object -ComObject Shell.Application
+function Rect { $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null; $r }
+function MoveTo($x, $y) { [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, 0, 0, 0x15) | Out-Null; Start-Sleep -Milliseconds 500 }
+# 창 가운데에서 실제로 보이는 창이 위젯인지
+function Seen {
+  $r = Rect; $p = New-Object W+POINT; $p.X = [int](($r.L + $r.R) / 2); $p.Y = [int](($r.T + $r.B) / 2)
+  -not [W]::IsIconic($h) -and [W]::GetAncestor([W]::WindowFromPoint($p), 2) -eq $h
+}
+function Pinned { (Get-Content $config -Raw | ConvertFrom-Json).always_on_top }
+MoveTo 300 ($bar + 6); Check "작업 표시줄에 놓으면 바로 위로 올라온다" { (Rect).B -eq $bar }
+MoveTo 300 100; Check "표시줄과 떨어지면 놓은 자리에 있다" { (Rect).T -eq 100 }
+$r = Rect; $x = $r.L + 90; $y = $r.T + 8
+[W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+foreach ($i in 1..30) { [W]::SetCursorPos($x, $y + $i * ($screen.Bottom - 5 - $y) / 30) | Out-Null; Start-Sleep -Milliseconds 40 }
+[W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+Check "마우스로 끌어도 표시줄 바로 위에서 멈춘다" { (Rect).B -eq $bar }
+ClickAt 460 ($screen.Bottom - 8); Check "고정하면 표시줄을 눌러도 보인다" { Seen }; Shot "11-taskbar"
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
+$shell.ToggleDesktop(); Start-Sleep 2; Check "고정하면 바탕 화면 보기에서도 보인다" { Seen }; Shot "12-desktop"
+$shell.ToggleDesktop(); Start-Sleep 2; Check "바탕 화면 보기를 끝내도 보인다" { Seen }
+Start-Process notepad -WindowStyle Maximized; Start-Sleep 4; Check "고정하면 다른 프로그램 위에 보인다" { Seen }
+
+ClickButton 6; Check "고정을 끈다" { -not (Pinned) }
+Get-Process notepad* | Stop-Process -Force; Start-Sleep 1
+Start-Process notepad -WindowStyle Maximized; Start-Sleep 4; Check "고정을 끄면 다른 프로그램에 가려진다" { -not (Seen) }; Shot "13-notepad"
+Start-Process msedge "--no-first-run --start-maximized about:blank"; Start-Sleep 6
+Check "브라우저를 쓸 때는 보인다" { Seen }; Shot "14-browser"
+Get-Process msedge* | Stop-Process -Force; Start-Sleep 2
+Get-Process notepad* | Stop-Process -Force; Start-Sleep 2
+$shell.ToggleDesktop(); Start-Sleep 2; Check "바탕 화면에서는 보인다" { Seen }
+$shell.ToggleDesktop(); Start-Sleep 2
+ClickAt 460 ($screen.Bottom - 8); [System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Check "고정을 꺼도 표시줄에 가려지지 않는다" { Seen }
+ClickButton 6; Check "다시 고정한다" { Pinned }
+ClickButton 2; Check "최소화 버튼이 동작한다" { [W]::IsIconic($h) }
+Start-Process $exe -Wait; Check "최소화한 창이 다시 열린다" { Seen }
 Start-Sleep 1
 ClickButton 1; Check "종료 전에 숨는다" { -not (Shown) }
 foreach ($id in 1002, 1003) { [W]::PostMessage($tray, 0x111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null }
