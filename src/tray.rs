@@ -3,6 +3,8 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Action {
     Show,
+    /// 가장 큰 보기로 연다
+    Expand,
     Quit,
 }
 
@@ -39,12 +41,17 @@ mod windows {
             };
 
             let open = MenuItem::new("위젯 열기", true, None);
+            let expand = MenuItem::new("크게 보기", true, None);
             let quit = MenuItem::new("종료", true, None);
-            let menu = Menu::with_items(&[&open, &PredefinedMenuItem::separator(), &quit])?;
+            let menu = Menu::with_items(&[&open, &expand, &PredefinedMenuItem::separator(), &quit])?;
             let send = sender(ctx, &tx);
-            let quit_id = quit.id().clone();
+            let (expand_id, quit_id) = (expand.id().clone(), quit.id().clone());
             MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-                send(if e.id == quit_id { Action::Quit } else { Action::Show });
+                send(match e.id {
+                    id if id == quit_id => Action::Quit,
+                    id if id == expand_id => Action::Expand,
+                    _ => Action::Show,
+                });
             })));
             let send = sender(ctx, &tx);
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {

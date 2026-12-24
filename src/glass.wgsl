@@ -157,7 +157,7 @@ fn ring(under: vec3f, p: vec2f, it: Item) -> vec3f {
     }
     // 시작점(위쪽)을 뺀 세 곳에 새긴다.
     let away = min(abs(q.x) + step(q.y, 0.0) * 1e3, abs(q.y));
-    return tick(c, clamp(1.0 - away * u.scale / max(u.scale * 0.5, 0.75), 0.0, 1.0) * inside, filled);
+    return tick(c, it.param.w * clamp(1.0 - away * u.scale / max(u.scale * 0.5, 0.75), 0.0, 1.0) * inside, filled);
 }
 
 @fragment

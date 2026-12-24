@@ -11,6 +11,8 @@ pub struct Config {
     pub always_on_top: bool,
     /// 도넛 그래프로 작게 보기
     pub compact: bool,
+    /// 링과 퍼센트만 보기. 풀면 `compact`에 따라 돌아간다.
+    pub mini: bool,
     /// 유리가 비치는 정도(0~0.45)
     pub transparency: f32,
     /// 화면에서 숨길 AI. `Source::id` 값
@@ -29,6 +31,7 @@ impl Default for Config {
         Config {
             always_on_top: true,
             compact: false,
+            mini: false,
             transparency: 0.12,
             hidden: Vec::new(),
             hide_logged_out: false,

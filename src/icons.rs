@@ -1,8 +1,9 @@
-//! 아이콘과 도넛 그래프. 글꼴에 따라 특수문자가 빠질 수 있어 모두 직접 그린다.
+//! 버튼 아이콘과 에이전트 로고.
 
 use ai_usage::model::Source;
 use eframe::egui::{
-    Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, emath::Rot2, vec2,
+    Color32, ColorImage, Context, IconData, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
+    TextureFilter, TextureHandle, TextureOptions, Ui, Vec2, emath::Rot2, pos2, vec2,
 };
 use std::f32::consts::TAU;
 
@@ -17,6 +18,9 @@ pub enum Icon {
     Donut,
     /// 목록으로 크게 보기
     List,
+    /// 링과 숫자만 보기
+    Shrink,
+    Expand,
     Clock,
     Calendar,
     Sun,
@@ -69,6 +73,13 @@ pub fn paint(p: &Painter, center: Pos2, size: f32, icon: Icon, color: Color32) {
                 line(at(-2.0, y), at(5.5, y));
             }
         }
+        // 안쪽으로 모이거나 바깥으로 벌어지는 두 모서리
+        Icon::Shrink | Icon::Expand => {
+            let (corner, end) = if matches!(icon, Icon::Shrink) { (1.4, 5.0) } else { (5.0, 1.4) };
+            for k in [1.0, -1.0] {
+                p.line(vec![at(k * corner, k * end), at(k * corner, k * corner), at(k * end, k * corner)], s);
+            }
+        }
         Icon::Clock => {
             p.circle_stroke(center, 5.2 * u, s);
             line(at(0.0, 0.0), at(0.0, -3.2));
@@ -113,47 +124,46 @@ pub fn small(ui: &mut Ui, icon: Icon, color: Color32) {
     paint(ui.painter(), r.left_center() + vec2(6.0, 0.0), 12.0, icon, color);
 }
 
-/// 에이전트 아이콘. 각 회사의 공식 로고가 아니라 구분하기 쉽게 그린 그림이다.
-pub fn agent(ui: &mut Ui, source: Source, color: Color32) {
-    let size = 20.0;
-    let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    let (p, c, u) = (ui.painter(), r.center(), size / 18.0);
-    let s = Stroke::new(1.3, color);
-    let at = |x: f32, y: f32| c + vec2(x, y) * u;
-    p.rect_filled(r, 6.0, color.gamma_multiply(0.12));
-    match source {
-        Source::ClaudeCode => {
-            for i in 0..10 {
-                let turn = i as f32 / 10.0;
-                p.line_segment([on_circle(c, 1.2 * u, turn), on_circle(c, 6.0 * u, turn)], s);
-            }
-        }
-        Source::Cowork => {
-            let bag = Rect::from_min_max(at(-5.5, -2.5), at(5.5, 5.0));
-            p.rect_stroke(bag, 1.5 * u, s, StrokeKind::Middle);
-            p.line(vec![at(-2.3, -2.5), at(-2.3, -5.0), at(2.3, -5.0), at(2.3, -2.5)], s);
-            p.line_segment([at(-5.5, 1.0), at(5.5, 1.0)], s);
-        }
-        Source::Codex => {
-            // 말풍선 안의 깜빡이는 커서
-            let bubble = Rect::from_min_max(at(-6.0, -5.6), at(6.0, 3.2));
-            p.rect_stroke(bubble, 3.0 * u, s, StrokeKind::Middle);
-            p.line(vec![at(-2.6, 3.2), at(-2.6, 6.2), at(0.8, 3.2)], s);
-            p.line(vec![at(-3.0, -3.0), at(-1.0, -1.2), at(-3.0, 0.6)], s);
-            p.line_segment([at(0.6, 0.6), at(3.2, 0.6)], s);
-        }
-        Source::Gemini => {
-            for (w, h) in [(2.0, 6.6), (6.6, 2.0)] {
-                let points = vec![at(0.0, -h), at(w, 0.0), at(0.0, h), at(-w, 0.0)];
-                p.add(Shape::convex_polygon(points, color, Stroke::NONE));
-            }
-        }
-        Source::OpenCode => {
-            p.line(vec![at(-3.0, -3.4), at(-6.2, 0.0), at(-3.0, 3.4)], s);
-            p.line(vec![at(3.0, -3.4), at(6.2, 0.0), at(3.0, 3.4)], s);
-            p.line_segment([at(1.3, -4.6), at(-1.3, 4.6)], s);
-        }
+/// 에이전트 로고를 준비한다. 프로그램을 시작할 때 한 번 부른다.
+pub fn load_logos(ctx: &Context) {
+    let claude = include_bytes!("../assets/logos/claude.png").as_slice();
+    let files = [
+        (Source::ClaudeCode, claude),
+        (Source::Cowork, claude),
+        (Source::Codex, include_bytes!("../assets/logos/chatgpt.png")),
+        (Source::Gemini, include_bytes!("../assets/logos/gemini.png")),
+        (Source::OpenCode, include_bytes!("../assets/logos/opencode.png")),
+    ];
+    for (source, bytes) in files {
+        let logo = texture(ctx, source.id(), &crate::platform::png(bytes));
+        ctx.data_mut(|d| d.insert_temp(logo_id(source), logo));
     }
+}
+
+fn logo_id(source: Source) -> Id {
+    Id::unique(("logo", source.id()))
+}
+
+/// 작게 줄여도 깨지지 않는 그림
+pub fn texture(ctx: &Context, name: &str, icon: &IconData) -> TextureHandle {
+    let size = [icon.width as usize, icon.height as usize];
+    let image = ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    let smooth = TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..Default::default() };
+    ctx.load_texture(name, image, smooth)
+}
+
+/// 에이전트 로고
+pub fn logo(p: &Painter, source: Source, rect: Rect, alpha: f32) {
+    if let Some(t) = p.ctx().data(|d| d.get_temp::<TextureHandle>(logo_id(source))) {
+        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        p.image(t.id(), rect, whole, Color32::WHITE.gamma_multiply(alpha));
+    }
+}
+
+/// 이름 앞에 놓는 로고
+pub fn agent(ui: &mut Ui, source: Source) {
+    let (r, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+    logo(ui.painter(), source, r.shrink(1.0), 1.0);
 }
 
 /// 각도는 한 바퀴를 1로 센다. 0은 3시 방향이고 시계 방향으로 커진다.

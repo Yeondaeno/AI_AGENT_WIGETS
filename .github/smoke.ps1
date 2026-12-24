@@ -52,13 +52,22 @@ function CornersClear {
 function ClickButton($n) {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $s = [W]::GetDpiForWindow($h) / 96
-  $x = [int]($r.R - (28 + 26 * ($n - 1)) * $s); $y = [int]($r.T + 26 * $s)
+  ClickAt ([int]($r.R - (28 + 26 * ($n - 1)) * $s)) ([int]($r.T + 26 * $s))
+}
+function ClickAt($x, $y) {
   [W]::SetCursorPos($x - 3, $y) | Out-Null; Start-Sleep -Milliseconds 150
   [W]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
   [W]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
   [W]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
 }
 function Compact { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).compact }
+function Mini { (Test-Path $config) -and (Get-Content $config -Raw | ConvertFrom-Json).mini }
+# 창 크기(논리 픽셀)
+function Size {
+  $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
+  $s = [W]::GetDpiForWindow($h) / 96
+  @{ W = ($r.R - $r.L) / $s; H = ($r.B - $r.T) / $s; X = [int](($r.L + $r.R) / 2); Y = [int](($r.T + $r.B) / 2) }
+}
 function Shown { [W]::IsWindowVisible($h) }
 
 $p = Start-Process $exe -PassThru -RedirectStandardError smoke\widget.log
@@ -73,6 +82,12 @@ foreach ($i in 1..2) {
   ClickButton 3; Check "자세히 보기로 돌아온다 ($i)" { -not (Compact) }
 }
 ClickButton 3; Start-Sleep 1; Shot "3-settings"; Check "크기를 바꿔도 모서리가 투명하다" { CornersClear }; ClickButton 3
+
+ClickButton 5; Check "아주 작게 바뀐다" { (Mini) -and (Size).H -lt 40 -and (Size).W -lt 180 }
+Start-Sleep 2; Shot "5-mini"
+$c = Size; ClickAt $c.X $c.Y
+Check "누르면 원래 크기로 돌아온다" { -not (Mini) -and (Size).H -gt 200 }
+Start-Sleep 1
 
 ClickButton 1; Check "닫으면 창이 숨는다" { -not (Shown) }
 Start-Sleep 2
@@ -91,7 +106,11 @@ ClickButton 1; Check "또 숨는다" { -not (Shown) }
 # 메뉴 항목 번호는 1000(위젯 열기)부터 차례로 붙는다.
 [W]::PostMessage($tray, 0x111, [IntPtr]1000, [IntPtr]::Zero) | Out-Null
 Check "트레이 메뉴의 '위젯 열기'가 동작한다" { Shown }
+ClickButton 5; Check "다시 아주 작게 바뀐다" { Mini }
+[W]::PostMessage($tray, 0x111, [IntPtr]1001, [IntPtr]::Zero) | Out-Null
+Check "트레이 메뉴의 '크게 보기'가 동작한다" { -not (Mini) -and (Size).H -gt 200 }
+Start-Sleep 1
 ClickButton 1; Check "종료 전에 숨는다" { -not (Shown) }
-foreach ($id in 1001, 1002) { [W]::PostMessage($tray, 0x111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null }
+foreach ($id in 1002, 1003) { [W]::PostMessage($tray, 0x111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null }
 Check "숨은 상태에서 '종료'가 동작한다" { $p.HasExited }
 Get-Content smoke\widget.log

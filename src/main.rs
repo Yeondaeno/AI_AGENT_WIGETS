@@ -29,6 +29,7 @@ fn main() -> anyhow::Result<()> {
         .with_inner_size([ui::width(&cfg), 220.0])
         .with_decorations(false)
         .with_transparent(true)
+        .with_min_inner_size([40.0, 24.0]) // Windows의 기본 최소 너비보다 작게 줄일 수 있도록
         .with_resizable(false)
         .with_icon(platform::icon());
     if cfg.always_on_top {

@@ -84,8 +84,11 @@ impl Scene {
         self.push(Kind::Bar, rect, color, ticks as u8 as f32, value);
     }
 
+    /// 도넛. 큰 것에만 4등분 눈금을 새긴다.
     pub fn ring(&mut self, rect: Rect, color: Color32, value: f32) {
-        self.push(Kind::Ring, rect, color, 2.5, value);
+        let big = rect.width() > 40.0;
+        let i = self.push(Kind::Ring, rect, color, if big { 2.5 } else { 1.5 }, value);
+        self.items[i].hover = big as u8 as f32;
     }
 
     pub fn into_shape(self, screen: Rect, look: Look) -> Shape {

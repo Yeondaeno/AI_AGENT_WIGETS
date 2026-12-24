@@ -31,7 +31,7 @@ pub fn tray_icon() -> egui::IconData {
     png(include_bytes!("../assets/icon-32.png"))
 }
 
-fn png(bytes: &[u8]) -> egui::IconData {
+pub fn png(bytes: &[u8]) -> egui::IconData {
     eframe::icon_data::from_png_bytes(bytes).expect("프로그램에 포함된 그림")
 }
 

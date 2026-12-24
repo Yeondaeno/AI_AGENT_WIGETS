@@ -38,6 +38,15 @@ const ACCENT: Color32 = Color32::from_rgb(72, 201, 160);
 const AMBER: Color32 = Color32::from_rgb(232, 178, 92);
 const RED: Color32 = Color32::from_rgb(232, 104, 104);
 
+/// 보기의 종류
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Full,
+    Compact,
+    Mini,
+}
+
+/// 처음 창을 띄울 때의 너비
 pub fn width(cfg: &Config) -> f32 {
     if cfg.compact { COMPACT_WIDTH } else { WIDTH }
 }
@@ -60,7 +69,7 @@ pub struct App {
     /// 화면을 새로 펼칠 때마다 늘어난다. 등장 애니메이션이 다시 시작된다.
     scene_no: u32,
     /// 보기를 바꾸는 중이면 사라진 정도(0~1)
-    leaving: Option<f32>,
+    leaving: Option<(f32, View)>,
     refreshes: u32,
     scrolled: bool,
 }
@@ -75,11 +84,7 @@ impl App {
         }
         ctx.set_theme(egui::Theme::Dark);
         ctx.global_style_mut(style);
-        let icon = platform::icon();
-        let image =
-            egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
-        let mipmap =
-            egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..Default::default() };
+        icons::load_logos(ctx);
         App {
             worker: Worker::start(&cfg, ctx.clone()),
             tray: Tray::new(ctx).ok(),
@@ -91,7 +96,7 @@ impl App {
             claude_connected: statusline::is_connected(),
             notice: warning,
             size: Vec2::ZERO,
-            logo: ctx.load_texture("logo", image, mipmap),
+            logo: icons::texture(ctx, "app", &platform::icon()),
             scene_no: 0,
             leaving: None,
             refreshes: 0,
@@ -117,6 +122,7 @@ impl App {
             true => (Icon::List, "자세히 보기", false),
             false => (Icon::Donut, "도넛으로 작게 보기", false),
         });
+        buttons.push((Icon::Shrink, "아주 작게 보기 (누르면 돌아옴)", false));
         buttons.push((Icon::Pin, "항상 위에 표시", self.cfg.always_on_top));
         buttons.push((Icon::Refresh, "지금 새로고침", false));
 
@@ -201,7 +207,9 @@ impl App {
             Icon::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
             Icon::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
             Icon::Settings => self.show_settings = !self.show_settings,
-            Icon::Donut | Icon::List => self.switch_view(),
+            Icon::Donut => self.switch_view(View::Compact),
+            Icon::List => self.switch_view(View::Full),
+            Icon::Shrink => self.switch_view(View::Mini),
             Icon::Pin => {
                 self.cfg.always_on_top = !self.cfg.always_on_top;
                 let level = match self.cfg.always_on_top {
@@ -220,23 +228,31 @@ impl App {
     }
 
     /// 지금 화면을 흐리게 지운 뒤 다른 보기로 바꾼다.
-    fn switch_view(&mut self) {
-        self.leaving.get_or_insert(0.0);
+    fn switch_view(&mut self, to: View) {
+        self.leaving.get_or_insert((0.0, to));
     }
 
     /// 화면이 사라지는 중이면 진행시키고, 내용의 불투명도를 돌려준다.
     fn fade(&mut self, ctx: &egui::Context) -> f32 {
-        let Some(t) = &mut self.leaving else { return 1.0 };
+        let Some((t, to)) = &mut self.leaving else { return 1.0 };
         *t += ctx.input(|i| i.stable_dt).min(1.0 / 30.0) / 0.13;
         ctx.request_repaint();
         if *t < 1.0 && motion::enabled(ctx) {
             return 1.0 - *t;
         }
+        let to = *to;
         self.leaving = None;
         self.scene_no += 1;
-        self.cfg.compact = !self.cfg.compact;
-        self.save_config();
+        self.show(to);
         1.0
+    }
+
+    fn show(&mut self, view: View) {
+        self.cfg.mini = view == View::Mini;
+        if !self.cfg.mini {
+            self.cfg.compact = view == View::Compact;
+        }
+        self.save_config();
     }
 
     fn is_logged_out(a: &AgentReport, snap: &Snapshot) -> bool {
@@ -315,7 +331,7 @@ impl App {
 
     fn agent_card(&self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, open: bool, now: i64) {
         ui.horizontal(|ui| {
-            icons::agent(ui, a.source, TEXT);
+            icons::agent(ui, a.source);
             let name = ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
             if a.source == Source::Codex {
                 name.on_hover_text(
@@ -360,7 +376,7 @@ impl App {
     fn agent_compact(&mut self, ui: &mut Ui, g: &mut Scene, a: &AgentReport, snap: &Snapshot, now: i64) {
         let r = card(ui, g, a.source.id(), true, |ui, g| {
             ui.horizontal(|ui| {
-                icons::agent(ui, a.source, TEXT);
+                icons::agent(ui, a.source);
                 ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -388,7 +404,7 @@ impl App {
             }
         });
         if r.clicked() {
-            self.switch_view();
+            self.switch_view(View::Full);
         }
     }
 
@@ -446,7 +462,10 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Some(action) = self.tray.as_ref().and_then(Tray::next_action) {
             match action {
-                Action::Show => {
+                Action::Show | Action::Expand => {
+                    if matches!(action, Action::Expand) {
+                        self.show(View::Full);
+                    }
                     self.scene_no += 1;
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -495,16 +514,19 @@ impl eframe::App for App {
         let natural = ui
             .scope_builder(UiBuilder::new().max_rect(area), |ui| {
                 ui.multiply_opacity(fade);
-                self.content(ui, &mut g)
+                match self.cfg.mini {
+                    true => self.mini(ui, &mut g),
+                    false => vec2(width(&self.cfg), self.content(ui, &mut g)),
+                }
             })
             .inner;
 
         // 내용이 늘어날 때는 창을 먼저 키우고, 줄어들 때는 유리가 다 줄어든 뒤 창을 줄인다.
-        let target = (natural + g.growing).ceil().min(MAX_HEIGHT);
+        let target = (natural.y + g.growing).ceil().min(MAX_HEIGHT);
         let id = Id::unique(("body", self.scene_no));
-        let height = spring(&ctx, id, natural, natural, SMOOTH).max(natural).min(MAX_HEIGHT);
+        let height = spring(&ctx, id, natural.y, natural.y, SMOOTH).max(natural.y).min(MAX_HEIGHT);
         let settled = (height - target).abs() < 1.0;
-        let want = vec2(width(&self.cfg), target);
+        let want = vec2(natural.x.ceil(), target);
         if want.x != self.size.x || want.y > self.size.y + 1.0 || (settled && want.y < self.size.y - 1.0) {
             self.resize(&ctx, frame, want);
         }
@@ -514,6 +536,63 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// 가장 작은 보기. AI마다 가장 적게 남은 한도 하나를 링과 퍼센트로 보여주고, 필요한 창 크기를 돌려준다.
+    fn mini(&mut self, ui: &mut Ui, g: &mut Scene) -> Vec2 {
+        const HEIGHT: f32 = 36.0;
+        const RING: f32 = 24.0;
+        let now = chrono::Local::now().timestamp();
+        let snap = self.worker.snapshot();
+        let all = Rect::from_min_size(egui::Pos2::ZERO, vec2(self.size.x.max(HEIGHT), HEIGHT));
+        // 끌면 옮겨지고, 누르면 원래 크기로 돌아간다.
+        let r = ui.interact(all, ui.scope_id().with("mini"), Sense::click_and_drag());
+        if r.drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        if r.clicked() {
+            self.switch_view(if self.cfg.compact { View::Compact } else { View::Full });
+        }
+        // 마우스를 올리면 로고가 '크게 보기' 표시로 바뀐다.
+        let hover = spring(ui.ctx(), r.id.with("hover"), 0.0, if r.hovered() { 1.0 } else { 0.0 }, QUICK);
+        r.on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        let mut items = Vec::new();
+        for a in snap.agents.iter().flatten().filter(|a| self.is_visible(a, &snap)) {
+            let left = |l: &Limit| l.remaining_percent(now);
+            let least = a.limits.iter().map(left).min_by(f64::total_cmp);
+            // 남은 사용량을 알려주지 않는 AI는 뺀다. Claude는 로그인하면 나오므로 자리를 남긴다.
+            if least.is_some() || a.source == Source::ClaudeCode {
+                items.push((Some(a.source), least));
+            }
+        }
+        if items.is_empty() {
+            items.push((None, None));
+        }
+
+        let painter = ui.painter();
+        let mut x = 6.0;
+        for (source, left) in items {
+            let ring = Rect::from_min_size(pos2(x, (HEIGHT - RING) / 2.0), Vec2::splat(RING));
+            let id = Id::unique(("mini", self.scene_no, source.map(Source::id)));
+            let fill = spring(ui.ctx(), id, 0.0, left.unwrap_or(0.0) as f32 / 100.0, GENTLE);
+            g.ring(ring, level_color(left.unwrap_or(100.0)), fill);
+            let logo = Rect::from_center_size(ring.center(), Vec2::splat(12.0));
+            match source {
+                Some(s) => icons::logo(painter, s, logo, 1.0 - hover),
+                None => {
+                    icons::paint(painter, logo.center(), 10.0, Icon::Bars, MUTED.gamma_multiply(1.0 - hover))
+                }
+            }
+            if hover > 0.0 {
+                icons::paint(painter, logo.center(), 10.0, Icon::Expand, TEXT.gamma_multiply(hover));
+            }
+            let text = left.map_or("–".into(), format::percent_left);
+            let font = egui::FontId::new(BODY, bold());
+            let at = pos2(ring.right() + 6.0, HEIGHT / 2.0);
+            x = painter.text(at, egui::Align2::LEFT_CENTER, text, font, TEXT).right() + 10.0;
+        }
+        vec2(x + 2.0, HEIGHT)
+    }
+
     /// 버튼과 카드를 배치하고 필요한 창 높이를 돌려준다.
     fn content(&mut self, ui: &mut Ui, g: &mut Scene) -> f32 {
         let now = chrono::Local::now().timestamp();
@@ -592,7 +671,7 @@ impl App {
         let look = Look {
             size: body,
             body: Rect::from_min_size(egui::Pos2::ZERO, body),
-            radius: WINDOW_RADIUS,
+            radius: WINDOW_RADIUS.min(body.y / 2.0),
             pointer: vec2(follow("x", target.x), follow("y", target.y)),
             pointer_glow: near.clamp(0.0, 1.0),
             opacity: 1.0 - self.cfg.transparency.clamp(0.0, 0.45),
@@ -746,7 +825,7 @@ fn toggle(
                 ui.set_width(width);
                 ui.set_height(24.0);
                 if let Some(s) = agent {
-                    icons::agent(ui, s, TEXT);
+                    icons::agent(ui, s);
                 }
                 ui.label(RichText::new(name).size(BODY));
                 ui.label(RichText::new(note).size(SMALL).color(MUTED));
