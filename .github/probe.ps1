@@ -37,7 +37,7 @@ Write-Host "screen $($scr.Bounds) work $($scr.WorkingArea)"
 foreach ($pin in $true, $false) {
   Write-Host "=== always_on_top=$pin"
   "{`"always_on_top`": $("$pin".ToLower()), `"mini`": true}" | Set-Content "$dir\config.json"
-  $p = Start-Process .\old\ai-usage-widget.exe -PassThru; Start-Sleep 10; $p.Refresh(); $h = $p.MainWindowHandle
+  $p = Start-Process (Get-ChildItem old -Recurse -Filter ai-usage-widget.exe).FullName -PassThru; Start-Sleep 10; $p.Refresh(); $h = $p.MainWindowHandle
   State "start"
   $y = $scr.WorkingArea.Bottom + 6
   [W]::SetWindowPos($h,[IntPtr]::Zero,500,$y,0,0,0x15)|Out-Null; Start-Sleep 1; State "on the taskbar"; Shot "$pin-1"
