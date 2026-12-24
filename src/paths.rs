@@ -57,6 +57,8 @@ pub fn claude_dirs(cfg: &Config) -> Vec<PathBuf> {
 pub fn claude_app_dirs(home: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![
         home.join("AppData/Roaming/Claude"),
+        home.join("AppData/Local/Claude-Data"),
+        home.join("AppData/Local/Claude-3p"),
         home.join("Library/Application Support/Claude"),
         home.join(".config/Claude"),
     ];

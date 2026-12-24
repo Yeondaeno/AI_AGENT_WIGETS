@@ -5,7 +5,7 @@ use crate::icons::{self, Icon};
 use crate::motion::{self, GENTLE, QUICK, SMOOTH, spring};
 use crate::theme::{self, Palette};
 use crate::tray::{Action, Tray};
-use crate::{platform, worker::Snapshot, worker::Worker};
+use crate::{place, platform, worker::Snapshot, worker::Worker};
 use ai_usage::claude_limits::Problem;
 use ai_usage::config::{Config, Theme};
 use ai_usage::model::{Limit, Source, Tokens};
@@ -87,6 +87,7 @@ impl App {
         let ctx = &cc.egui_ctx;
         platform::install_fonts(ctx);
         platform::plain_frame(cc);
+        place::watch(cc, cfg.always_on_top);
         if let Some(state) = &cc.wgpu_render_state {
             glass::init(state);
         }
@@ -139,7 +140,11 @@ impl App {
             false => (Icon::Donut, "도넛으로 작게 보기", false),
         });
         buttons.push((Icon::Shrink, "아주 작게 보기 (누르면 돌아옴)", false));
-        buttons.push((Icon::Pin, "항상 위에 표시", self.cfg.always_on_top));
+        buttons.push((
+            Icon::Pin,
+            "항상 위에 표시\n끄면 브라우저와 AI 앱을 쓸 때만 위에 보입니다",
+            self.cfg.always_on_top,
+        ));
         buttons.push((Icon::Refresh, "지금 새로고침", false));
 
         let size = vec2(ui.available_width(), BUTTON.y + 4.0);
@@ -269,6 +274,7 @@ impl App {
                     false => egui::WindowLevel::Normal,
                 };
                 ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+                place::set_pinned(self.cfg.always_on_top);
                 self.save_config();
             }
             Icon::Refresh => {
@@ -456,11 +462,15 @@ impl App {
         ui.horizontal(|ui| {
             icons::agent(ui, a.source.id());
             let name = ui.label(RichText::new(a.source.name()).size(BODY).family(bold()));
-            if a.source == Source::Codex {
-                name.on_hover_text(
+            match a.source {
+                Source::ClaudeCode => name.on_hover_text(
+                    "이 PC에서 쓴 Claude Code(CLI, 앱, IDE) 기록을 읽습니다.\n클라우드 세션과 claude.ai 채팅의 토큰은 PC에 기록이 없어 빠집니다.",
+                ),
+                Source::Codex => name.on_hover_text(
                     "이 PC의 Codex(CLI, 앱, IDE) 기록을 읽습니다.\nChatGPT 웹이나 앱에서 나눈 대화의 토큰은 PC에 기록이 없어 빠집니다.",
-                );
-            }
+                ),
+                _ => name,
+            };
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 chevron(ui, open);
                 if let Some(l) = a.limits.iter().max_by_key(|l| l.observed_at) {
@@ -487,6 +497,10 @@ impl App {
             stat(&mut c[1], Icon::Calendar, "최근 7일", a.usage.week);
             stat(&mut c[2], Icon::Bars, "전체 누적", a.lifetime());
         });
+        if a.source == Source::ClaudeCode && a.usage.today.total() == 0 {
+            let why = "오늘 이 PC에 남은 기록이 없습니다. 클라우드 세션과 claude.ai 채팅은 남은 사용량(%)에만 반영됩니다.";
+            ui.label(RichText::new(why).size(SMALL).color(pal.muted));
+        }
         reveal(ui, g, "details", open, |ui, _| details(ui, a));
     }
 

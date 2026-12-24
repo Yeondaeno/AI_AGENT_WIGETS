@@ -4,6 +4,7 @@
 mod glass;
 mod icons;
 mod motion;
+mod place;
 mod platform;
 mod theme;
 mod tray;
@@ -32,6 +33,8 @@ fn main() -> anyhow::Result<()> {
         .with_transparent(true)
         .with_min_inner_size([40.0, 24.0]) // Windows의 기본 최소 너비보다 작게 줄일 수 있도록
         .with_resizable(false)
+        // 최소화할 수 있는 창이면 바탕 화면 보기(Win+D)를 할 때 고정한 위젯까지 사라진다.
+        .with_minimize_button(false)
         .with_icon(platform::icon());
     if cfg.always_on_top {
         viewport = viewport.with_always_on_top();
