@@ -71,6 +71,10 @@ pub fn refresh(store: &Store) -> Result<(), Problem> {
         // 아주 오래된 버전이 /usage를 일반 질문으로 처리한 경우
         return Err(Problem::TooOld);
     }
+    // 조회가 막히면 Claude Code는 한 시간 안에 저장해 둔 값을 대신 보여준다. 새 값으로 기록하면 안 된다.
+    if out.result.to_lowercase().contains("last-known usage") {
+        return Err(Problem::Failed("Claude가 잠시 조회를 막았습니다. 잠시 뒤 다시 시도합니다".into()));
+    }
     let limits = parse(&out.result, Local::now().timestamp());
     if limits.is_empty() {
         return Err(why_no_limits(&claude));

@@ -535,7 +535,7 @@ fn account_usage_comes_from_the_weekly_limit() {
     (0..300).for_each(|i| put(today - 90_000 + i * 300, 20.0));
     put(today - 100_000, 1.0); // 늦게 도착한 옛 값
     put(today + 60, 23.0);
-    let rows: i64 = e.count("SELECT COUNT(*) FROM limit_log");
+    let rows: i64 = e.count("SELECT COUNT(*) FROM limit_log WHERE id='seven_day'");
     assert_eq!(rows, 3);
     let u = e.store.account_usage(Source::ClaudeCode, Periods::local_now()).unwrap().unwrap();
     assert_eq!((u.week, u.today_since), (23.0, None));

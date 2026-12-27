@@ -526,9 +526,7 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (today, what) = match &a.account {
-                        Some(u) => {
-                            (format::percent_used(u.today), "오늘 Claude 전체에서 쓴 양 (주간 한도 기준)")
-                        }
+                        Some(u) => (u.today_text(), "오늘 Claude 전체에서 쓴 양 (주간 한도 기준)"),
                         None => (format::tokens(a.usage.today.total()), "오늘 쓴 토큰"),
                     };
                     ui.label(RichText::new(today).size(SMALL).color(pal.muted)).on_hover_text(what);
@@ -1203,14 +1201,14 @@ fn limit_row(ui: &mut Ui, g: &mut Scene, id: Id, l: &Limit, now: i64) {
 fn account_usage(ui: &mut Ui, u: &AccountUsage) {
     let pal = theme::colors(ui);
     ui.label(RichText::new("Claude 전체 사용량 (주간 한도 기준)").size(SMALL).color(pal.muted)).on_hover_text(
-        "채팅, 클라우드 세션, Claude Code, Cowork를 모두 합친 양입니다.\n주간 한도를 100%로 보고, 사용률이 늘어난 만큼 더합니다.",
+        "채팅, 클라우드 세션, Claude Code, Cowork를 모두 합친 양입니다.\n주간 한도를 100%로 보고, 사용률이 늘어난 만큼 더합니다.\n'약'이 붙은 값은 5시간 한도로 더 잘게 계산한 추정치입니다.",
     );
     let since = u.today_since.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|t| {
         let t = t.with_timezone(&chrono::Local).format("%H:%M");
-        format!("오늘은 처음 확인한 {t}부터 셉니다.")
+        format!("오늘은 {t}부터 셉니다.")
     });
     ui.columns(3, |c| {
-        let r = stat_text(&mut c[0], Icon::Sun, "오늘", format::percent_used(u.today));
+        let r = stat_text(&mut c[0], Icon::Sun, "오늘", u.today_text());
         if let Some(since) = &since {
             r.on_hover_text(since);
         }
