@@ -20,7 +20,8 @@ jobs:
             ~/.cargo/registry
             target
           key: windows-${{ hashFiles('Cargo.lock') }}
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      # 새 버전은 검사 규칙이 늘어 멀쩡하던 릴리즈 빌드가 막힐 수 있다. 올릴 때는 PR에서 확인한다.
+      - run: rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt && rustup default 1.101.0
       - run: cargo fmt --check
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked
