@@ -111,7 +111,7 @@ fn rate(weekly: &[Step], session: &[Reading], since: i64) -> Option<f64> {
         w += take(weekly, &mut i, to);
         s += take(&steps, &mut j, to);
     }
-    (w >= ENOUGH && s > w).then(|| w / s)
+    (w >= ENOUGH && s > w).then_some(w / s)
 }
 
 fn sum(steps: &[Step], since: i64) -> f64 {
